@@ -9,15 +9,19 @@ output/
 venv/
 .venv/
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *.egg-info/
+
+# Node & logs / Playwright temp
+node_modules/
+*.log
+*.webm
+playwright-report/
+test-results/
 
 # IDE & OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
-
-# 3D Office (Claw3D adapter)
-office3d/node_modules/
-office3d/_shots/
