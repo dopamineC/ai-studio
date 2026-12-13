@@ -1,0 +1,25 @@
+/* Blue theme (default for samples, matching Pico v2.1.1 specificity) */
+:root:not([data-theme="dark"]), [data-theme="light"] {
+  --pico-background-color: #f8fafc;
+  --pico-card-background-color: #ffffff;
+  --pico-color: #0f172a;
+  --pico-muted-color: #475569;
+  --pico-primary: #1d4ed8;
+  --pico-primary-background: #1d4ed8;
+  --pico-primary-hover: #1e40af;
+  --pico-primary-hover-background: #1e40af;
+  --pico-primary-inverse: #ffffff;
+  --pico-border-radius: 0.5rem;
+}
+:root[data-theme="dark"], [data-theme="dark"] {
+  --pico-background-color: #0b1120;
+  --pico-card-background-color: #111827;
+  --pico-color: #f1f5f9;
+  --pico-muted-color: #94a3b8;
+  --pico-primary: #60a5fa;
+  --pico-primary-background: #2563eb;
+  --pico-primary-hover: #93c5fd;
+  --pico-primary-hover-background: #1d4ed8;
+  --pico-primary-inverse: #ffffff;
+  --pico-border-radius: 0.5rem;
+}

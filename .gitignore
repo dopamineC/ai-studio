@@ -1,0 +1,19 @@
+# Environment & secrets
+.env
+.env.local
+
+# Generated projects output
+output/
+
+# Python virtual environment & cache
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,156 @@
+/* Base layout & utility layer built strictly on Pico.css --pico-* variables */
+:root {
+  --studio-max-width: 680px;
+}
+
+body {
+  min-height: 100vh;
+  padding-block: 1.25rem 2rem;
+}
+
+.studio-container {
+  width: 100%;
+  max-width: var(--studio-max-width);
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+main.studio-container > article,
+.studio-card {
+  margin-block: 0.875rem;
+  border-radius: var(--pico-border-radius);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--pico-color) 7%, transparent);
+}
+
+article > header {
+  padding: 0.875rem 1.25rem;
+  margin-bottom: 0.75rem;
+}
+
+article > header > :last-child {
+  margin-bottom: 0;
+}
+
+article p {
+  margin-bottom: 0.65rem;
+}
+
+article h2,
+article h3 {
+  margin-top: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.row > input,
+.row > select,
+.row > .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.row > button,
+.row > [role="button"] {
+  flex: 0 0 auto;
+  width: auto;
+  margin-bottom: 0;
+}
+
+button,
+[role="button"],
+input:not([type="checkbox"]):not([type="radio"]),
+select {
+  min-height: 44px;
+}
+
+.muted {
+  color: var(--pico-muted-color);
+  font-size: 0.9rem;
+}
+
+a:not([role="button"]) {
+  color: var(--pico-primary);
+}
+
+a:not([role="button"]):hover {
+  color: var(--pico-primary-hover);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background-color: var(--pico-primary-background);
+  color: var(--pico-primary-inverse);
+}
+
+.btn-danger {
+  background-color: color-mix(in srgb, var(--pico-del-color) 12%, transparent);
+  border-color: var(--pico-del-color);
+  color: var(--pico-del-color);
+}
+
+.btn-danger:hover,
+.btn-danger:focus-visible {
+  background-color: var(--pico-del-color);
+  border-color: var(--pico-del-color);
+  color: var(--pico-primary-inverse);
+}
+
+.empty-state {
+  padding: 1.25rem 1rem;
+  text-align: center;
+  border: 1px dashed var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  color: var(--pico-muted-color);
+}
+
+.item-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.item-list > li {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.875rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background-color: var(--pico-card-background-color);
+}
+
+.item-list > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .studio-container {
+    padding-inline: 0.75rem;
+  }
+  .row > button {
+    width: 100%;
+  }
+}

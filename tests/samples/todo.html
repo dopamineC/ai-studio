@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Todo List - Mẫu Pico</title>
+  <link rel="stylesheet" href="vendor-pico.css">
+  <link rel="stylesheet" href="theme-base.css">
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="studio-container">
+    <nav>
+      <ul><li><strong>AI Software Studio</strong></li></ul>
+      <ul><li><span class="badge">Việc còn lại: <span id="todo-count">0</span></span></li></ul>
+    </nav>
+  </header>
+
+  <main class="studio-container">
+    <article class="stack">
+      <header>
+        <h2>Danh sách công việc</h2>
+        <p class="muted">Quản lý việc cần làm hằng ngày</p>
+      </header>
+
+      <div class="row">
+        <label for="todo-input" class="visually-hidden" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Công việc mới</label>
+        <input id="todo-input" type="text" placeholder="Nhập việc cần làm...">
+        <button id="add-btn" type="button">Thêm</button>
+      </div>
+
+      <div id="todo-empty" class="empty-state">Chưa có công việc nào. Hãy thêm việc đầu tiên!</div>
+      <ul id="todo-list" class="item-list"></ul>
+    </article>
+  </main>
+
+  <footer class="studio-container muted">
+    <small>Mẫu kiểm thử giao diện Pico.css v2.1.1</small>
+  </footer>
+  <script src="todo.js"></script>
+</body>
+</html>

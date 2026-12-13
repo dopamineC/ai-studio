@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ghi nhận chi tiêu - Mẫu Pico</title>
+  <link rel="stylesheet" href="vendor-pico.css">
+  <link rel="stylesheet" href="theme-base.css">
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="studio-container">
+    <nav>
+      <ul><li><strong>Quản lý chi tiêu</strong></li></ul>
+      <ul><li><span class="badge" id="entry-count">0 khoản</span></li></ul>
+    </nav>
+  </header>
+
+  <main class="studio-container">
+    <article class="stack">
+      <header>
+        <h2>Nhập khoản chi mới</h2>
+        <p class="muted">Lưu nhanh tên khoản chi, số tiền và ghi chú</p>
+      </header>
+
+      <form id="expense-form" class="stack">
+        <label for="exp-name">
+          Tên khoản chi
+          <input id="exp-name" type="text" placeholder="Ví dụ: Cà phê sáng" required>
+        </label>
+        <label for="exp-amount">
+          Số tiền (VNĐ)
+          <input id="exp-amount" type="number" min="1000" step="1000" placeholder="35000" required>
+        </label>
+        <label for="exp-note">
+          Ghi chú
+          <input id="exp-note" type="text" placeholder="Tùy chọn">
+        </label>
+        <button id="exp-submit" type="submit">Gửi</button>
+      </form>
+    </article>
+
+    <article class="stack">
+      <h3>Bảng kết quả</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Tên</th>
+              <th>Số tiền</th>
+              <th>Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody id="exp-tbody">
+            <tr>
+              <td>Ăn trưa</td>
+              <td>45.000 đ</td>
+              <td class="muted">Cơm văn phòng</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </main>
+
+  <footer class="studio-container muted">
+    <small>Mẫu kiểm thử giao diện Pico.css v2.1.1</small>
+  </footer>
+  <script src="form.js"></script>
+</body>
+</html>

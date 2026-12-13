@@ -1,0 +1,5 @@
+﻿package: @picocss/pico
+version: 2.1.1
+variant: pico.min.css (full semantic + class-based Pico CSS)
+source: https://registry.npmjs.org/@picocss/pico/-/pico-2.1.1.tgz
+sha256: FBC9A63FC9FC9F72D12FD7FC9806E11FA9F77AE4F9CAD146B27003A1119BA3DB
