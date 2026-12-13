@@ -189,8 +189,8 @@ def test_computed_theme_colors_and_real_contrast_via_playwright() -> None:
             for name, (mode, exp_btn, exp_bg, exp_text, css_block) in theme_specs.items():
                 page.goto((samples_dir / "todo.html").as_uri(), wait_until="load")
                 page.evaluate(f"document.documentElement.setAttribute('data-theme', '{mode}')")
-                page.add_style_tag(content=css_block)
-                page.wait_for_timeout(300)
+                page.add_style_tag(content=css_block + "\n*, *::before, *::after { transition: none !important; animation: none !important; }")
+                page.wait_for_timeout(150)
 
                 comp = page.evaluate("""(() => {
                     const html = getComputedStyle(document.documentElement);

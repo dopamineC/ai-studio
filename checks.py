@@ -800,6 +800,7 @@ def _run_playwright_measurements(
 
             contrast_issues: list[str] = []
             contrast_min: float | None = None
+            page.add_style_tag(content="*, *::before, *::after { transition: none !important; animation: none !important; }")
             for vp_w, vp_h in ((1280, 720), (375, 812)):
                 page.set_viewport_size({"width": vp_w, "height": vp_h})
                 for scheme in ("light", "dark"):

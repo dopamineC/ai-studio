@@ -17,3 +17,7 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 3D Office (Claw3D adapter)
+office3d/node_modules/
+office3d/_shots/
