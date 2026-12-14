@@ -449,25 +449,70 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     if (y < 6 || y > 9) solid[y][16] = 1;
   }}
 
-  // Vật cản nội thất (28x15 vừa vặn: góc sofa tiếp khách + bàn PM to + 3 bàn giữa + tủ hồ sơ + phòng họp)
-  const solidBoxes = [
-    [1, 4, 3, 2],   // Góc sofa tiếp khách + bàn trà nhỏ (trên trái)
-    [11, 5, 3, 1],  // Bàn PM to phía trên phải (PM ngồi [12, 4] quay xuống)
-    [2, 9, 2, 1],   // Bàn Designer (giữa trái)
-    [6, 9, 2, 1],   // Bàn Dev (giữa)
-    [10, 9, 2, 1],  // Bàn Tester (giữa phải)
-    [1, 12, 1, 2],  // Tủ hồ sơ + máy in (góc dưới trái)
-    [14, 12, 1, 1], // Chậu cây góc dưới phải phòng làm việc
-    [20, 6, 3, 2],  // Bàn phòng họp tròn căn giữa phòng phải
-    [25, 3, 2, 2],  // Cây lọc nước góc trên phải
-    [25, 12, 1, 1], // Chậu cây góc dưới phải phòng họp
+  // === DỮ LIỆU VẬT THỂ & CHỖ NGỒI (NGUỒN DUY NHẤT) ===
+  const FURNITURE = [
+    {{ id: "sofa",         kind: "sofa",         footprint: [1, 4, 4, 2],  pad: 3, zBaseY: 6 * TILE - 1 }},
+    {{ id: "pm_desk",      kind: "pm_desk",      footprint: [11, 5, 3, 1], pad: 3, zBaseY: 5 * TILE + 15 }},
+    {{ id: "pm_trash",     kind: "trash",        footprint: [10, 5, 1, 1], pad: 1, zBaseY: 5 * TILE + 18, x: 10 * TILE + 2, y: 5 * TILE + 6 }},
+    {{ id: "desk_des",     kind: "staff_desk",   footprint: [2, 9, 2, 1],  pad: 3, zBaseY: 10 * TILE + 2, idx: 0 }},
+    {{ id: "desk_dev",     kind: "staff_desk",   footprint: [6, 9, 2, 1],  pad: 3, zBaseY: 10 * TILE + 2, idx: 1 }},
+    {{ id: "desk_tst",     kind: "staff_desk",   footprint: [10, 9, 2, 1], pad: 3, zBaseY: 10 * TILE + 2, idx: 2 }},
+    {{ id: "cabinet",      kind: "cabinet",      footprint: [1, 11, 1, 3], pad: 2, zBaseY: 13 * TILE + 8 }},
+    {{ id: "left_trash",   kind: "trash",        footprint: [2, 12, 1, 1], pad: 1, zBaseY: 13 * TILE + 8, x: 2 * TILE + 4, y: 12 * TILE + 12 }},
+    {{ id: "plant_work",   kind: "plant_big",    footprint: [14, 12, 1, 1],pad: 2, zBaseY: 13 * TILE, x: 14 * TILE, y: 11 * TILE + 8 }},
+    {{ id: "meet_table",   kind: "meet_table",   footprint: [20, 6, 3, 2], pad: 3, zBaseY: 8 * TILE + 6 }},
+    {{ id: "water_disp",   kind: "water_disp",   footprint: [25, 3, 2, 2], pad: 2, zBaseY: 4 * TILE + 10 }},
+    {{ id: "plant_meet",   kind: "plant_big",    footprint: [25, 12, 2, 1],pad: 2, zBaseY: 13 * TILE, x: 25 * TILE + 6, y: 11 * TILE + 8 }},
+    {{ id: "meet_trash",   kind: "trash",        footprint: [24, 12, 1, 1],pad: 1, zBaseY: 13 * TILE + 6, x: 24 * TILE + 6, y: 12 * TILE + 10 }},
   ];
-  for (const [bx, by, bw, bh] of solidBoxes) {{
+
+  const SEATS = {{
+    pm_desk:      {{ id: "pm_desk",      chairTile: [12, 4],  approach: [11, 4],  seatPx: [12 * TILE, 4 * TILE + 4],      dir: "down",  sinkPx: 3, cropH: 27, cx: 12 * TILE + 1, cy: 3 * TILE + 12, w: 14, h: 21, img: "mo_chair_office_down",  backClipH: 0 }},
+    designer_desk:{{ id: "designer_desk",chairTile: [3, 10],  approach: [4, 10],  seatPx: [3 * TILE, 10 * TILE + 1],      dir: "up",    sinkPx: 2, cropH: 28, cx: 3 * TILE + 1,  cy: 10 * TILE + 1, w: 14, h: 17, img: "mo_chair_office_up",    backClipH: 13 }},
+    dev_desk:     {{ id: "dev_desk",     chairTile: [7, 10],  approach: [8, 10],  seatPx: [7 * TILE, 10 * TILE + 1],      dir: "up",    sinkPx: 2, cropH: 28, cx: 7 * TILE + 1,  cy: 10 * TILE + 1, w: 14, h: 17, img: "mo_chair_office_up",    backClipH: 13 }},
+    tester_desk:  {{ id: "tester_desk",  chairTile: [11, 10], approach: [12, 10], seatPx: [11 * TILE, 10 * TILE + 1],     dir: "up",    sinkPx: 2, cropH: 28, cx: 11 * TILE + 1, cy: 10 * TILE + 1, w: 14, h: 17, img: "mo_chair_office_up",    backClipH: 13 }},
+    meet_pm:      {{ id: "meet_pm",      chairTile: [21, 5],  approach: [21, 4],  seatPx: [21 * TILE, 5 * TILE + 1],      dir: "down",  sinkPx: 3, cropH: 27, cx: 21 * TILE + 1, cy: 4 * TILE + 14, w: 14, h: 21, img: "mo_chair_office_down",  backClipH: 0 }},
+    meet_designer:{{ id: "meet_designer",chairTile: [23, 6],  approach: [24, 6],  seatPx: [23 * TILE - 2, 6 * TILE + 4],  dir: "left",  sinkPx: 3, cropH: 27, cx: 23 * TILE + 4, cy: 6 * TILE + 6,  w: 14, h: 17, img: "mo_chair_office_left",  backClipH: 0 }},
+    meet_dev:     {{ id: "meet_dev",     chairTile: [21, 9],  approach: [21, 10], seatPx: [21 * TILE, 8 * TILE + 12],     dir: "up",    sinkPx: 2, cropH: 28, cx: 21 * TILE + 1, cy: 8 * TILE + 12, w: 14, h: 17, img: "mo_chair_office_up",    backClipH: 13 }},
+    meet_tester:  {{ id: "meet_tester",  chairTile: [19, 6],  approach: [18, 6],  seatPx: [19 * TILE + 4, 6 * TILE + 4],  dir: "right", sinkPx: 3, cropH: 27, cx: 19 * TILE + 2, cy: 6 * TILE + 6,  w: 14, h: 17, img: "mo_chair_office_right", backClipH: 0 }},
+  }};
+
+  for (const f of FURNITURE) {{
+    const [bx, by, bw, bh] = f.footprint;
     for (let dy = 0; dy < bh; dy++) {{
       for (let dx = 0; dx < bw; dx++) {{
         if (by + dy < ROWS && bx + dx < COLS) solid[by + dy][bx + dx] = 1;
       }}
     }}
+  }}
+  for (const s of Object.values(SEATS)) {{
+    const [cx, cy] = s.chairTile;
+    if (cy < ROWS && cx < COLS) solid[cy][cx] = 1;
+  }}
+
+  function getFootbox(px, py) {{
+    // Hộp chân 10x6 px tại phần chân nhân vật
+    return [px + 3, py + 10, px + 13, py + 16];
+  }}
+
+  function collidesFurniture(px, py) {{
+    const [ax1, ay1, ax2, ay2] = getFootbox(px, py);
+    for (const f of FURNITURE) {{
+      const [bx, by, bw, bh] = f.footprint;
+      const p = f.pad || 0;
+      const fx1 = bx * TILE - p, fy1 = by * TILE - p;
+      const fx2 = (bx + bw) * TILE + p, fy2 = (by + bh) * TILE + p;
+      if (ax1 < fx2 && ax2 > fx1 && ay1 < fy2 && ay2 > fy1) return f.id;
+    }}
+    return null;
+  }}
+
+  function isAdjacentToSolid(x, y) {{
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {{
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS || solid[ny][nx]) return true;
+    }}
+    return false;
   }}
 
   function isOccupiedByOther(x, y, selfId) {{
@@ -510,8 +555,9 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         if (nx < 1 || nx >= COLS - 1 || ny < 3 || ny >= ROWS - 1) continue;
         if (solid[ny][nx]) continue;
         if (avoidOthers && !(nx === tx && ny === ty) && isOccupiedByOther(nx, ny, selfId)) continue;
-        const turnPenalty = (ldx !== 0 || ldy !== 0) && (dx !== ldx || dy !== ldy) ? 1 : 0;
-        const nCost = cost + 100 + turnPenalty;
+        const turnPenalty = (ldx !== 0 || ldy !== 0) && (dx !== ldx || dy !== ldy) ? 2 : 0;
+        const wallPenalty = !(nx === tx && ny === ty) && isAdjacentToSolid(nx, ny) ? 15 : 0;
+        const nCost = cost + 100 + turnPenalty + wallPenalty;
         const nk = key(nx, ny);
         if (nCost < (distMap.get(nk) ?? Infinity)) {{
           distMap.set(nk, nCost);
@@ -524,12 +570,11 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     return [];
   }}
 
-  // 4 nhân vật: PM ngồi bàn lớn phía trên quay xuống; Designer, Dev, Tester ngồi 3 bàn thẳng hàng ở giữa
   const AGENTS = {{
-    pm:       {{ id: "pm",       label: "PM",       desk: [12, 4],  workDir: "down", lounge: [21, 5], meetDir: "down",  handoff: [4, 10] }},
-    designer: {{ id: "designer", label: "Designer", desk: [3, 10],  workDir: "up",   lounge: [23, 6], meetDir: "left",  handoff: [5, 10] }},
-    dev:      {{ id: "dev",      label: "Dev",      desk: [7, 10],  workDir: "up",   lounge: [21, 9], meetDir: "up",    handoff: [9, 10] }},
-    tester:   {{ id: "tester",   label: "Tester",   desk: [11, 10], workDir: "up",   lounge: [19, 6], meetDir: "right", handoff: [8, 10] }},
+    pm:       {{ id: "pm",       label: "PM",       deskSeat: "pm_desk",       loungeSeat: "meet_pm",       desk: [12, 4],  workDir: "down", lounge: [21, 5], meetDir: "down",  handoff: [4, 10] }},
+    designer: {{ id: "designer", label: "Designer", deskSeat: "designer_desk", loungeSeat: "meet_designer", desk: [3, 10],  workDir: "up",   lounge: [23, 6], meetDir: "left",  handoff: [5, 10] }},
+    dev:      {{ id: "dev",      label: "Dev",      deskSeat: "dev_desk",      loungeSeat: "meet_dev",      desk: [7, 10],  workDir: "up",   lounge: [21, 9], meetDir: "up",    handoff: [9, 10] }},
+    tester:   {{ id: "tester",   label: "Tester",   deskSeat: "tester_desk",   loungeSeat: "meet_tester",   desk: [11, 10], workDir: "up",   lounge: [19, 6], meetDir: "right", handoff: [8, 10] }},
   }};
 
   const state = {{
@@ -571,7 +616,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   function pickWeightedActivity(ag) {{
     const r = rng();
     if (r < 0.32) {{
-      return {{ target: AGENTS[ag.id].desk, dir: AGENTS[ag.id].workDir, status: "working", bubble: "" }};
+      return {{ seatId: AGENTS[ag.id].deskSeat, status: "working", bubble: "" }};
     }}
     if (r < 0.78) {{
       const totalW = SCENIC_POIS.reduce((a, p) => a + p.weight, 0);
@@ -702,18 +747,25 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     hudStage.textContent = "STAGE: RẢNH";
     hudStats.textContent = "REQ: 0 | TOK: 0";
     for (const [id, cfg] of Object.entries(AGENTS)) {{
+      const seat0 = SEATS[cfg.loungeSeat];
       state.agents[id] = {{
         id,
         label: cfg.label,
-        gx: cfg.lounge[0],
-        gy: cfg.lounge[1],
-        px: cfg.lounge[0] * TILE,
-        py: cfg.lounge[1] * TILE,
-        dir: cfg.meetDir,
+        gx: seat0.chairTile[0],
+        gy: seat0.chairTile[1],
+        px: seat0.seatPx[0],
+        py: seat0.seatPx[1],
+        dir: seat0.dir,
         path: [],
         status: "idle",
         pendingStatus: "idle",
-        endDir: cfg.meetDir,
+        endDir: seat0.dir,
+        seatId: cfg.loungeSeat,
+        seatPhase: "seated",
+        slideFrom: null,
+        slideTo: null,
+        slideT: 0,
+        afterUnseat: null,
         bubble: "",
         carry: null,
         afterReturn: null,
@@ -722,8 +774,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         convoId: null,
         lastTalkAt: -99,
         stuckTime: 0,
-        lastPx: cfg.lounge[0] * TILE,
-        lastPy: cfg.lounge[1] * TILE,
+        lastPx: seat0.seatPx[0],
+        lastPy: seat0.seatPx[1],
         nextIdleAt: randRange(1.0, 4.5) * ambientScale,
       }};
     }}
@@ -732,17 +784,12 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       : "Sẵn sàng phát kịch bản văn phòng pixel.";
   }}
 
-  function moveTo(ag, target, nextStatus, endDir, bubble, carry) {{
-    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+  function _beginWalkTo(ag, target, nextStatus, endDir, bubble, carry) {{
     const sx = Math.max(1, Math.min(COLS - 2, Math.round(ag.px / TILE)));
     const sy = Math.max(3, Math.min(ROWS - 2, Math.round(ag.py / TILE)));
     ag.gx = sx;
     ag.gy = sy;
     ag.stuckTime = 0;
-    if (reduceMotion) {{
-      snapTo(ag, target, nextStatus, endDir, bubble, carry);
-      return;
-    }}
     ag.path = bfsPath(sx, sy, target[0], target[1], ag.id, true);
     if (ag.path.length > 0 && ag.path[0][0] === sx && ag.path[0][1] === sy) ag.path.shift();
     ag.status = ag.path.length > 0 ? "walking" : nextStatus;
@@ -751,11 +798,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     if (ag.status === "walking" && ag.path.length > 0) {{
       const dx0 = ag.path[0][0] * TILE - ag.px;
       const dy0 = ag.path[0][1] * TILE - ag.py;
-      if (Math.abs(dx0) >= Math.abs(dy0)) {{
-        ag.dir = dx0 >= 0 ? "right" : "left";
-      }} else {{
-        ag.dir = dy0 >= 0 ? "down" : "up";
-      }}
+      ag.dir = Math.abs(dx0) >= Math.abs(dy0) ? (dx0 >= 0 ? "right" : "left") : (dy0 >= 0 ? "down" : "up");
     }} else {{
       ag.dir = ag.endDir;
     }}
@@ -763,8 +806,69 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     ag.carry = carry || null;
   }}
 
+  function moveTo(ag, target, nextStatus, endDir, bubble, carry) {{
+    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    if (reduceMotion) {{
+      snapTo(ag, target, nextStatus, endDir, bubble, carry);
+      return;
+    }}
+    if (ag.seatPhase === "seated" || ag.seatPhase === "sliding") {{
+      const oldSeat = SEATS[ag.seatId];
+      ag.seatPhase = "unseating";
+      ag.slideFrom = [ag.px, ag.py];
+      ag.slideTo = [oldSeat.approach[0] * TILE, oldSeat.approach[1] * TILE];
+      ag.slideT = 0;
+      ag.status = "walking";
+      ag.bubble = bubble || "";
+      ag.carry = carry || null;
+      ag.afterUnseat = {{ kind: "walk", target, nextStatus, endDir, bubble, carry }};
+      return;
+    }}
+    ag.seatId = null;
+    ag.seatPhase = "none";
+    ag.afterUnseat = null;
+    _beginWalkTo(ag, target, nextStatus, endDir, bubble, carry);
+  }}
+
+  function moveToSeat(ag, seatId, nextStatus, bubble, carry) {{
+    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    const seat = SEATS[seatId];
+    if (!seat) return;
+    if (reduceMotion) {{
+      snapToSeat(ag, seatId, nextStatus, bubble, carry);
+      return;
+    }}
+    if (ag.seatId === seatId && ag.seatPhase === "seated") {{
+      ag.status = nextStatus;
+      ag.dir = seat.dir;
+      ag.bubble = bubble || "";
+      ag.carry = carry || null;
+      return;
+    }}
+    if (ag.seatPhase === "seated" || ag.seatPhase === "sliding") {{
+      const oldSeat = SEATS[ag.seatId];
+      ag.seatPhase = "unseating";
+      ag.slideFrom = [ag.px, ag.py];
+      ag.slideTo = [oldSeat.approach[0] * TILE, oldSeat.approach[1] * TILE];
+      ag.slideT = 0;
+      ag.status = "walking";
+      ag.bubble = bubble || "";
+      ag.carry = carry || null;
+      ag.afterUnseat = {{ kind: "seat", seatId, nextStatus, bubble, carry }};
+      return;
+    }}
+    ag.seatId = seatId;
+    ag.seatPhase = "approaching";
+    ag.afterUnseat = null;
+    _beginWalkTo(ag, seat.approach, "walking", seat.dir, bubble, carry);
+    ag.pendingStatus = nextStatus;
+  }}
+
   function snapTo(ag, target, nextStatus, endDir, bubble, carry) {{
     if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    ag.seatId = null;
+    ag.seatPhase = "none";
+    ag.afterUnseat = null;
     ag.gx = target[0];
     ag.gy = target[1];
     ag.px = target[0] * TILE;
@@ -774,6 +878,26 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     ag.pendingStatus = nextStatus;
     ag.dir = endDir || "down";
     ag.endDir = ag.dir;
+    ag.bubble = bubble || "";
+    ag.carry = carry || null;
+  }}
+
+  function snapToSeat(ag, seatId, nextStatus, bubble, carry) {{
+    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    const seat = SEATS[seatId];
+    if (!seat) return;
+    ag.seatId = seatId;
+    ag.seatPhase = "seated";
+    ag.afterUnseat = null;
+    ag.gx = seat.chairTile[0];
+    ag.gy = seat.chairTile[1];
+    ag.px = seat.seatPx[0];
+    ag.py = seat.seatPx[1];
+    ag.path = [];
+    ag.status = nextStatus;
+    ag.pendingStatus = nextStatus;
+    ag.dir = seat.dir;
+    ag.endDir = seat.dir;
     ag.bubble = bubble || "";
     ag.carry = carry || null;
   }}
@@ -793,7 +917,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       btnPlay.style.borderColor = hex;
     }}
 
-    const go = instant ? snapTo : moveTo;
+    const goSeat = instant ? snapToSeat : moveToSeat;
     const order = ["pm", "designer", "dev", "tester"];
     if (ev.type === "run_start") {{
       state.runActive = true;
@@ -803,7 +927,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         if (ag.convoId) cancelConvo(ag.convoId, id);
         ag.busy = false;
         ag.afterReturn = null;
-        if (instant) snapTo(ag, AGENTS[id].lounge, "idle", AGENTS[id].meetDir, "", null);
+        if (instant) snapToSeat(ag, AGENTS[id].loungeSeat, "idle", "", null);
       }}
     }} else if (ev.type === "stage_start" || ev.type === "fix_round") {{
       const stageKey = ev.type === "fix_round" ? "dev" : ev.stage;
@@ -812,7 +936,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         if (ag.convoId) cancelConvo(ag.convoId, ag.id);
         ag.busy = true;
         ag.afterReturn = null;
-        go(ag, AGENTS[stageKey].desk, "working", AGENTS[stageKey].workDir, ev.message, null);
+        goSeat(ag, AGENTS[stageKey].deskSeat, "working", ev.message, null);
       }}
     }} else if (ev.type === "stage_end") {{
       const ag = state.agents[ev.stage];
@@ -820,14 +944,14 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         ag.busy = false;
         ag.afterReturn = null;
         ag.nextIdleAt = state.simTime + 3.5;
-        go(ag, AGENTS.pm.desk, "done", AGENTS.pm.workDir, "Đã gửi spec qua máy!", null);
+        goSeat(ag, AGENTS.pm.deskSeat, "done", "Đã gửi spec qua máy!", null);
       }} else if (ag && ev.stage === "designer") {{
         if (instant) {{
           ag.busy = false;
-          snapTo(ag, AGENTS.designer.lounge, "done", AGENTS.designer.meetDir, "Xong!", null);
+          snapToSeat(ag, AGENTS.designer.loungeSeat, "done", "Xong!", null);
         }} else {{
           ag.busy = true;
-          ag.afterReturn = {{ target: AGENTS.designer.lounge, status: "done", dir: AGENTS.designer.meetDir, bubble: "Xong!", doneBusy: false }};
+          ag.afterReturn = {{ seatId: AGENTS.designer.loungeSeat, status: "done", bubble: "Xong!", doneBusy: false }};
           moveTo(ag, [4, 10], "waiting", "right", "Bàn giao design.css", "paper");
           const dev = state.agents.dev;
           if (dev && dev.status !== "working") {{
@@ -839,10 +963,10 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       }} else if (ag && ev.stage === "dev") {{
         if (instant) {{
           ag.busy = false;
-          snapTo(ag, AGENTS.dev.lounge, "done", AGENTS.dev.meetDir, "Xong!", null);
+          snapToSeat(ag, AGENTS.dev.loungeSeat, "done", "Xong!", null);
         }} else {{
           ag.busy = true;
-          ag.afterReturn = {{ target: AGENTS.dev.lounge, status: "done", dir: AGENTS.dev.meetDir, bubble: "Xong!", doneBusy: false }};
+          ag.afterReturn = {{ seatId: AGENTS.dev.loungeSeat, status: "done", bubble: "Xong!", doneBusy: false }};
           moveTo(ag, [9, 10], "waiting", "right", "Bàn giao mã nguồn", "paper");
           const tester = state.agents.tester;
           if (tester && tester.status !== "working") {{
@@ -863,19 +987,19 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       tester.busy = true;
       dev.busy = true;
       if (instant) {{
-        snapTo(tester, AGENTS.tester.desk, "waiting", AGENTS.tester.workDir, "Chờ Dev sửa...", null);
-        snapTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
+        snapToSeat(tester, AGENTS.tester.deskSeat, "waiting", "Chờ Dev sửa...", null);
+        snapToSeat(dev, AGENTS.dev.deskSeat, "waiting", "Nhận lỗi...", null);
       }} else {{
-        tester.afterReturn = {{ target: AGENTS.tester.desk, status: "waiting", dir: AGENTS.tester.workDir, bubble: "Chờ Dev sửa...", doneBusy: true }};
+        tester.afterReturn = {{ seatId: AGENTS.tester.deskSeat, status: "waiting", bubble: "Chờ Dev sửa...", doneBusy: true }};
         moveTo(tester, [8, 10], "error", "left", ev.message, "error");
-        moveTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
+        moveToSeat(dev, AGENTS.dev.deskSeat, "waiting", "Nhận lỗi...", null);
       }}
     }} else if (ev.type === "tester_pass") {{
       for (const id of order) {{
         const ag = state.agents[id];
         ag.busy = true;
         ag.afterReturn = null;
-        go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "PASS!", null);
+        goSeat(ag, AGENTS[id].loungeSeat, "done", "PASS!", null);
       }}
     }} else if (ev.type === "run_end") {{
       const fs = String(ev.final_status || "PASS").trim();
@@ -900,9 +1024,9 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         ag.busy = true;
         ag.afterReturn = null;
         if (isOk) {{
-          go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "Hoàn tất!", null);
+          goSeat(ag, AGENTS[id].loungeSeat, "done", "Hoàn tất!", null);
         }} else {{
-          go(ag, AGENTS[id].lounge, "error", AGENTS[id].meetDir, fs || "Dừng vì lỗi!", "error");
+          goSeat(ag, AGENTS[id].loungeSeat, "error", fs || "Dừng vì lỗi!", "error");
         }}
       }}
     }}
@@ -1070,6 +1194,51 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
 
     const movePx = 56 * dt * speed;
     for (const ag of Object.values(state.agents)) {{
+      if (ag.seatPhase === "unseating" && ag.slideFrom && ag.slideTo) {{
+        ag.slideT += dt * speed / 0.22;
+        if (ag.slideT >= 1.0) {{
+          ag.px = ag.slideTo[0];
+          ag.py = ag.slideTo[1];
+          ag.gx = Math.round(ag.px / TILE);
+          ag.gy = Math.round(ag.py / TILE);
+          const nextAct = ag.afterUnseat;
+          ag.afterUnseat = null;
+          ag.seatPhase = "none";
+          ag.seatId = null;
+          if (nextAct && nextAct.kind === "seat") {{
+            const s = SEATS[nextAct.seatId];
+            ag.seatId = nextAct.seatId;
+            ag.seatPhase = "approaching";
+            _beginWalkTo(ag, s.approach, "walking", s.dir, nextAct.bubble, nextAct.carry);
+            ag.pendingStatus = nextAct.nextStatus;
+          }} else if (nextAct && nextAct.kind === "walk") {{
+            _beginWalkTo(ag, nextAct.target, nextAct.nextStatus, nextAct.endDir, nextAct.bubble, nextAct.carry);
+          }}
+        }} else {{
+          const t = ag.slideT;
+          ag.px = ag.slideFrom[0] + (ag.slideTo[0] - ag.slideFrom[0]) * t;
+          ag.py = ag.slideFrom[1] + (ag.slideTo[1] - ag.slideFrom[1]) * t;
+        }}
+        continue;
+      }}
+      if (ag.seatPhase === "sliding" && ag.slideFrom && ag.slideTo) {{
+        ag.slideT += dt * speed / 0.25;
+        if (ag.slideT >= 1.0) {{
+          const s = SEATS[ag.seatId];
+          ag.px = ag.slideTo[0];
+          ag.py = ag.slideTo[1];
+          ag.gx = s.chairTile[0];
+          ag.gy = s.chairTile[1];
+          ag.seatPhase = "seated";
+          ag.status = ag.pendingStatus;
+          ag.dir = s.dir;
+        }} else {{
+          const t = ag.slideT;
+          ag.px = ag.slideFrom[0] + (ag.slideTo[0] - ag.slideFrom[0]) * t;
+          ag.py = ag.slideFrom[1] + (ag.slideTo[1] - ag.slideFrom[1]) * t;
+        }}
+        continue;
+      }}
       if (ag.path.length > 0) {{
         const [nx, ny] = ag.path[0];
         const tx = nx * TILE, ty = ny * TILE;
@@ -1098,8 +1267,17 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
           ag.gx = nx; ag.gy = ny;
           ag.path.shift();
           if (ag.path.length === 0) {{
-            ag.status = ag.pendingStatus;
-            ag.dir = ag.endDir;
+            if (ag.seatPhase === "approaching" && ag.seatId && SEATS[ag.seatId]) {{
+              const s = SEATS[ag.seatId];
+              ag.seatPhase = "sliding";
+              ag.slideFrom = [ag.px, ag.py];
+              ag.slideTo = [s.seatPx[0], s.seatPx[1]];
+              ag.slideT = 0;
+              ag.dir = s.dir;
+            }} else {{
+              ag.status = ag.pendingStatus;
+              ag.dir = ag.endDir;
+            }}
             if (ag.afterReturn) {{
               const ret = ag.afterReturn;
               ag.afterReturn = null;
@@ -1108,19 +1286,30 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
                 if (state.agents[ag.id]) {{
                   ag.busy = !!ret.doneBusy;
                   ag.nextIdleAt = state.ambientTime + randRange(3.0, 6.0) * ambientScale;
-                  moveTo(ag, ret.target, ret.status, ret.dir, ret.bubble, null);
+                  if (ret.seatId) moveToSeat(ag, ret.seatId, ret.status, ret.bubble, null);
+                  else moveTo(ag, ret.target, ret.status, ret.dir, ret.bubble, null);
                 }}
               }}, Math.round(700 / speed));
             }}
           }}
         }} else {{
-          ag.px += (dx / dist) * movePx;
-          ag.py += (dy / dist) * movePx;
+          const candX = ag.px + (dx / dist) * movePx;
+          const candY = ag.py + (dy / dist) * movePx;
+          if (!collidesFurniture(candX, candY)) {{
+            ag.px = candX;
+            ag.py = candY;
+          }} else {{
+            // Nudge nhẹ về tâm ô hiện tại nếu sát mép vật cản
+            ag.px += (ag.gx * TILE - ag.px) * 0.4;
+            ag.py += (ag.gy * TILE - ag.py) * 0.4;
+          }}
         }}
       }} else if (!ag.busy && !ag.convoId && !state.runActive && state.celebrateUntil === 0 && roamEnabled && state.ambientTime >= (ag.nextIdleAt || 0)) {{
         const pick = pickWeightedActivity(ag);
         ag.nextIdleAt = state.ambientTime + randRange(4.0, 15.0) * ambientScale;
-        if (pick.target[0] !== ag.gx || pick.target[1] !== ag.gy) {{
+        if (pick.seatId) {{
+          moveToSeat(ag, pick.seatId, pick.status, pick.bubble, null);
+        }} else if (pick.target[0] !== ag.gx || pick.target[1] !== ag.gy) {{
           moveTo(ag, pick.target, pick.status, pick.dir, pick.bubble, null);
         }} else {{
           ag.status = pick.status;
@@ -1445,159 +1634,159 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     drawImg("mo_whiteboard", 20 * TILE + 6, 13, 34, 28);
     drawImg("pl_chart", 23 * TILE, 17, 22, 16);
 
-    // === 4. NỘI THẤT PHÒNG LÀM VIỆC (TRÁI, 15x11 Ô VỪA VẶN) ===
+    // === 4. NỘI THẤT + GHẾ + NHÂN VẬT SẮP XẾP THEO ĐỘ SÂU (Y-SORT) ===
     const pmWork = state.agents.pm.status === "working";
     const desWork = state.agents.designer.status === "working";
     const devWork = state.agents.dev.status === "working";
     const tstWork = state.agents.tester.status === "working";
-
-    // 4a. Góc sofa tiếp khách + bàn trà + cây nhỏ ở trên trái
-    drawImg("mo_sofa", TILE + 2, 3 * TILE + 8, 44, 23);
-    drawImg("mo_coffee_table", TILE + 8, 5 * TILE + 2, 30, 13);
-    drawImg("mo_mug", TILE + 18, 5 * TILE + 2, 9, 8);
-    drawImg("mo_plant_small", 4 * TILE + 2, 3 * TILE + 12, 14, 14);
-
-    // 4b. Bàn PM to & nổi bật (gỗ nâu đậm, quay xuống, có đèn bàn + cốc + mặt sau màn hình + thùng rác)
-    drawImg("mo_chair_office_down", 12 * TILE + 1, 3 * TILE + 12, 14, 21);
-    ctx.fillStyle = "#2a1810"; ctx.fillRect(11 * TILE - 2, 4 * TILE + 12, 52, 24);
-    ctx.fillStyle = "#7c3f1d"; ctx.fillRect(11 * TILE - 1, 5 * TILE + 7, 50, 4);
-    ctx.fillStyle = "#9a5328"; ctx.fillRect(11 * TILE - 1, 4 * TILE + 13, 50, 18);
-    ctx.fillStyle = "#b86b3a"; ctx.fillRect(11 * TILE,     4 * TILE + 14, 48, 2);
-    ctx.fillStyle = "#2a1810";
-    ctx.fillRect(11 * TILE,      5 * TILE + 12, 5, 5);
-    ctx.fillRect(11 * TILE + 36, 5 * TILE + 11, 13, 6);
-    ctx.fillStyle = "#7c3f1d";
-    ctx.fillRect(11 * TILE + 1,  5 * TILE + 12, 3, 4);
-    ctx.fillRect(11 * TILE + 37, 5 * TILE + 12, 11, 4);
-    ctx.fillStyle = "#191820"; ctx.fillRect(12 * TILE + 10, 4 * TILE + 4, 20, 15);
-    ctx.fillRect(12 * TILE + 16, 4 * TILE + 19, 8, 3);
-    ctx.fillStyle = pmWork ? "#334155" : "#27273a"; ctx.fillRect(12 * TILE + 11, 4 * TILE + 5, 18, 12);
-    ctx.fillStyle = pmWork ? "#4ade80" : "#475569"; ctx.fillRect(12 * TILE + 19, 4 * TILE + 15, 2, 1);
-    ctx.fillStyle = "#191820"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 6, 8);
-    ctx.fillStyle = "#dc2626"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 5, 4);
-    drawImg("pl_mug", 11 * TILE + 12, 4 * TILE + 14, 8, 9);
-    drawImg("pl_papers", 11 * TILE + 2, 4 * TILE + 22, 11, 9);
-    drawImg("mo_trash_bin", 10 * TILE + 2, 5 * TILE + 6, 11, 12);
-
-    // 4c. 3 bàn làm việc thẳng hàng ở giữa cho Designer, Dev, Tester
     const staffDesks = [
-      {{ id: "designer", dx: 2 * TILE,  dy: 8 * TILE + 10, cx: 3 * TILE + 1,  cy: 10 * TILE + 1, work: desWork, c1: "#f472b6", c2: "#fde047", prop: "pl_pen_holder" }},
-      {{ id: "dev",      dx: 6 * TILE,  dy: 8 * TILE + 10, cx: 7 * TILE + 1,  cy: 10 * TILE + 1, work: devWork, c1: "#38bdf8", c2: "#4ade80", prop: "pl_mug" }},
-      {{ id: "tester",   dx: 10 * TILE, dy: 8 * TILE + 10, cx: 11 * TILE + 1, cy: 10 * TILE + 1, work: tstWork, c1: "#a78bfa", c2: "#fde047", prop: "pl_papers" }},
+      {{ id: "designer", dx: 2 * TILE,  dy: 8 * TILE + 10, work: desWork, c1: "#f472b6", c2: "#fde047", prop: "pl_pen_holder" }},
+      {{ id: "dev",      dx: 6 * TILE,  dy: 8 * TILE + 10, work: devWork, c1: "#38bdf8", c2: "#4ade80", prop: "pl_mug" }},
+      {{ id: "tester",   dx: 10 * TILE, dy: 8 * TILE + 10, work: tstWork, c1: "#a78bfa", c2: "#fde047", prop: "pl_papers" }},
     ];
-    for (const d of staffDesks) {{
-      drawImg("pl_desk", d.dx, d.dy + 4, 34, 28);
-      drawImg("pl_monitor", d.dx + 7, d.dy - 5, 19, 21);
-      if (d.work) {{
-        const pulse = reduceMotion ? 0 : Math.floor(nowMs / 250) % 2;
-        ctx.fillStyle = "#0f172a"; ctx.fillRect(d.dx + 9, d.dy - 2, 15, 9);
-        ctx.fillStyle = d.c1; ctx.fillRect(d.dx + 10, d.dy, 7 + pulse * 3, 1);
-        ctx.fillStyle = d.c2; ctx.fillRect(d.dx + 10, d.dy + 3, 10 - pulse * 2, 1);
+
+    // Thảm phòng họp luôn nằm dưới cùng
+    drawImg("pi_rug_beige", 18 * TILE + 6, 4 * TILE + 12, 102, 76);
+
+    const drawList = [];
+    for (const f of FURNITURE) {{
+      if (f.kind === "sofa") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => {{
+          drawImg("mo_sofa", TILE + 2, 3 * TILE + 8, 44, 23);
+          drawImg("mo_coffee_table", TILE + 8, 5 * TILE + 2, 30, 13);
+          drawImg("mo_mug", TILE + 18, 5 * TILE + 2, 9, 8);
+          drawImg("mo_plant_small", 4 * TILE + 2, 3 * TILE + 12, 14, 14);
+        }} }});
+      }} else if (f.kind === "pm_desk") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => {{
+          ctx.fillStyle = "#2a1810"; ctx.fillRect(11 * TILE - 2, 4 * TILE + 12, 52, 24);
+          ctx.fillStyle = "#7c3f1d"; ctx.fillRect(11 * TILE - 1, 5 * TILE + 7, 50, 4);
+          ctx.fillStyle = "#9a5328"; ctx.fillRect(11 * TILE - 1, 4 * TILE + 13, 50, 18);
+          ctx.fillStyle = "#b86b3a"; ctx.fillRect(11 * TILE,     4 * TILE + 14, 48, 2);
+          ctx.fillStyle = "#2a1810";
+          ctx.fillRect(11 * TILE,      5 * TILE + 12, 5, 5);
+          ctx.fillRect(11 * TILE + 36, 5 * TILE + 11, 13, 6);
+          ctx.fillStyle = "#7c3f1d";
+          ctx.fillRect(11 * TILE + 1,  5 * TILE + 12, 3, 4);
+          ctx.fillRect(11 * TILE + 37, 5 * TILE + 12, 11, 4);
+          ctx.fillStyle = "#191820"; ctx.fillRect(12 * TILE + 10, 4 * TILE + 4, 20, 15);
+          ctx.fillRect(12 * TILE + 16, 4 * TILE + 19, 8, 3);
+          ctx.fillStyle = pmWork ? "#334155" : "#27273a"; ctx.fillRect(12 * TILE + 11, 4 * TILE + 5, 18, 12);
+          ctx.fillStyle = pmWork ? "#4ade80" : "#475569"; ctx.fillRect(12 * TILE + 19, 4 * TILE + 15, 2, 1);
+          ctx.fillStyle = "#191820"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 6, 8);
+          ctx.fillStyle = "#dc2626"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 5, 4);
+          drawImg("pl_mug", 11 * TILE + 12, 4 * TILE + 14, 8, 9);
+          drawImg("pl_papers", 11 * TILE + 2, 4 * TILE + 22, 11, 9);
+        }} }});
+      }} else if (f.kind === "staff_desk") {{
+        const d = staffDesks[f.idx];
+        drawList.push({{ zY: f.zBaseY, draw: () => {{
+          drawImg("pl_desk", d.dx, d.dy + 4, 34, 28);
+          drawImg("pl_monitor", d.dx + 7, d.dy - 5, 19, 21);
+          if (d.work) {{
+            const pulse = reduceMotion ? 0 : Math.floor(nowMs / 250) % 2;
+            ctx.fillStyle = "#0f172a"; ctx.fillRect(d.dx + 9, d.dy - 2, 15, 9);
+            ctx.fillStyle = d.c1; ctx.fillRect(d.dx + 10, d.dy, 7 + pulse * 3, 1);
+            ctx.fillStyle = d.c2; ctx.fillRect(d.dx + 10, d.dy + 3, 10 - pulse * 2, 1);
+          }}
+          drawImg("pl_keyboard", d.dx + 8, d.dy + 13, 14, 7);
+          drawImg("pl_mouse", d.dx + 24, d.dy + 15, 5, 5);
+          drawImg(d.prop, d.dx + 2, d.dy + 6, 8, 9);
+          ctx.fillStyle = "#1e293b"; ctx.fillRect(d.dx + 34, d.dy + 14, 7, 15);
+          ctx.fillStyle = "#94a3b8"; ctx.fillRect(d.dx + 35, d.dy + 15, 5, 13);
+          ctx.fillStyle = "#334155"; ctx.fillRect(d.dx + 36, d.dy + 17, 3, 2);
+          ctx.fillStyle = d.work ? "#4ade80" : "#64748b"; ctx.fillRect(d.dx + 36, d.dy + 22, 2, 2);
+        }} }});
+      }} else if (f.kind === "cabinet") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => {{
+          drawImg("mo_filing_cabinet", TILE + 2, 11 * TILE + 12, 16, 28);
+          drawImg("mo_printer", TILE + 2, 11 * TILE + 2, 16, 15);
+        }} }});
+      }} else if (f.kind === "meet_table") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => {{
+          drawImg("pi_round_table", 20 * TILE + 6, 5 * TILE + 14, 46, 40);
+          drawImg("mo_laptop_open", 20 * TILE + 12, 6 * TILE + 3, 16, 14);
+          drawImg("mo_mug", 22 * TILE, 6 * TILE + 8, 10, 9);
+        }} }});
+      }} else if (f.kind === "water_disp") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => drawImg("mo_water_dispenser", 25 * TILE + 4, 2 * TILE + 12, 14, 30) }});
+      }} else if (f.kind === "plant_big") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => drawImg("mo_plant_big", f.x, f.y, 24, 24) }});
+      }} else if (f.kind === "trash") {{
+        drawList.push({{ zY: f.zBaseY, draw: () => drawImg("mo_trash_bin", f.x, f.y, 11, 12) }});
       }}
-      drawImg("pl_keyboard", d.dx + 8, d.dy + 13, 14, 7);
-      drawImg("pl_mouse", d.dx + 24, d.dy + 15, 5, 5);
-      drawImg(d.prop, d.dx + 2, d.dy + 6, 8, 9);
-      ctx.fillStyle = "#1e293b"; ctx.fillRect(d.dx + 34, d.dy + 14, 7, 15);
-      ctx.fillStyle = "#94a3b8"; ctx.fillRect(d.dx + 35, d.dy + 15, 5, 13);
-      ctx.fillStyle = "#334155"; ctx.fillRect(d.dx + 36, d.dy + 17, 3, 2);
-      ctx.fillStyle = d.work ? "#4ade80" : "#64748b"; ctx.fillRect(d.dx + 36, d.dy + 22, 2, 2);
-      drawImg("mo_chair_office_up", d.cx, d.cy, 14, 17);
     }}
 
-    // 4d. Góc dưới trái (tủ hồ sơ + máy in + thùng rác) & góc dưới phải (chậu cây)
-    drawImg("mo_filing_cabinet", TILE + 2, 11 * TILE + 12, 16, 28);
-    drawImg("mo_printer", TILE + 2, 11 * TILE + 2, 16, 15);
-    drawImg("mo_trash_bin", 2 * TILE + 4, 12 * TILE + 12, 11, 12);
-    drawImg("mo_plant_big", 14 * TILE, 11 * TILE + 8, 24, 24);
+    // Ghế tách 2 lớp khi quay lên (lớp dưới vẽ trước nhân vật, lưng ghế vẽ đè sau nhân vật)
+    const chairUpImg = imgs["mo_chair_office_up"];
+    for (const s of Object.values(SEATS)) {{
+      drawList.push({{ zY: s.cy + 6, draw: () => drawImg(s.img, s.cx, s.cy, s.w, s.h) }});
+      if (s.backClipH > 0) {{
+        drawList.push({{ zY: s.seatPx[1] + 16, draw: () => {{
+          if (chairUpImg && chairUpImg.complete && chairUpImg.naturalWidth > 0) {{
+            ctx.drawImage(chairUpImg, 0, 0, s.w, s.backClipH, s.cx, s.cy, s.w, s.backClipH);
+          }} else {{
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(s.cx + 1, s.cy + 1, 12, 10);
+          }}
+        }} }});
+      }}
+    }}
 
-    // Mảng tọa độ ghế quay lên ở phòng làm việc để vẽ lưng ghế che nửa dưới nhân vật khi ngồi
-    const workDesks = [
-      {{ id: "designer", cx: 3 * TILE + 1,  cy: 10 * TILE + 1 }},
-      {{ id: "dev",      cx: 7 * TILE + 1,  cy: 10 * TILE + 1 }},
-      {{ id: "tester",   cx: 11 * TILE + 1, cy: 10 * TILE + 1 }},
-    ];
-
-    // === 5. NỘI THẤT PHÒNG HỌP (PHẢI) - GỌN GÀNG, CĂN GIỮA ===
-    drawImg("pi_rug_beige", 18 * TILE + 6, 4 * TILE + 12, 102, 76);
-    // 4 ghế xoay văn phòng đồng bộ quanh bàn họp tròn
-    drawImg("mo_chair_office_down",  21 * TILE + 1, 4 * TILE + 14, 14, 21);
-    drawImg("mo_chair_office_up",    21 * TILE + 1, 8 * TILE + 12, 14, 17);
-    drawImg("mo_chair_office_right", 19 * TILE + 2, 6 * TILE + 6,  14, 17);
-    drawImg("mo_chair_office_left",  23 * TILE + 4, 6 * TILE + 6,  14, 17);
-    // Bàn họp tròn Pixel_Interiors + laptop + tách cà phê
-    drawImg("pi_round_table", 20 * TILE + 6, 5 * TILE + 14, 46, 40);
-    drawImg("mo_laptop_open", 20 * TILE + 12, 6 * TILE + 3, 16, 14);
-    drawImg("mo_mug", 22 * TILE, 6 * TILE + 8, 10, 9);
-
-    // Góc phòng họp: cây lọc nước (trên phải) + cây xanh & thùng rác (dưới phải)
-    drawImg("mo_water_dispenser", 25 * TILE + 4, 2 * TILE + 12, 14, 30);
-    drawImg("mo_plant_big",       25 * TILE + 6, 11 * TILE + 8, 24, 24);
-    drawImg("mo_trash_bin",       24 * TILE + 6, 12 * TILE + 10, 11, 12);
-
-    // === 6. VẼ 4 NHÂN VẬT METROCITY (32x32) + LƯNG GHẾ CHE PHẦN DƯỚI KHI NGỒI ===
     const walkFrame = Math.floor(nowMs / 100) % 6;
     const typeFrame = Math.floor(nowMs / 220) % 2;
     const idleFrame = reduceMotion ? 0 : Math.floor(nowMs / 900) % 2;
-    const sorted = Object.values(state.agents).sort((a, b) => a.py - b.py);
-    const chairUpImg = imgs["mo_chair_office_up"];
-    for (const ag of sorted) {{
-      drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs);
-      const atOwnDesk = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].desk[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].desk[1] * TILE) < 3;
-      const atMeetUp = ag.id === "dev" && ag.path.length === 0 && Math.abs(ag.px - AGENTS.dev.lounge[0] * TILE) < 3 && Math.abs(ag.py - AGENTS.dev.lounge[1] * TILE) < 3;
-      if ((atOwnDesk || atMeetUp) && ag.dir === "up") {{
-        const dChair = workDesks.find(w => w.id === ag.id);
-        if (atMeetUp || dChair) {{
-          const cx = atMeetUp ? 21 * TILE + 1 : dChair.cx;
-          const cy = atMeetUp ? 8 * TILE + 12 : dChair.cy;
-          if (chairUpImg && chairUpImg.complete && chairUpImg.naturalWidth > 0) {{
-            ctx.drawImage(chairUpImg, 0, 0, 14, 13, cx, cy, 14, 13);
-          }} else {{
-            ctx.fillStyle = "#334155";
-            ctx.fillRect(cx + 1, cy + 1, 12, 10);
-          }}
-        }}
-      }}
+    for (const ag of Object.values(state.agents)) {{
+      drawList.push({{ zY: ag.py + 14, draw: () => drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs) }});
     }}
+
+    drawList.sort((a, b) => a.zY - b.zY);
+    for (const item of drawList) item.draw();
     if (debugEnabled) drawDebugOverlay();
     updateOverlayPositions();
   }}
 
   function drawDebugOverlay() {{
-    // (d) Lưới ô & ô bị chặn
     ctx.save();
     for (let y = 0; y < ROWS; y++) {{
       for (let x = 0; x < COLS; x++) {{
         if (solid[y][x]) {{
-          ctx.fillStyle = "rgba(239, 68, 68, 0.25)";
+          ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
           ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
         }}
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
         ctx.lineWidth = 0.5;
         ctx.strokeRect(x * TILE, y * TILE, TILE, TILE);
       }}
     }}
-    // (a) Vùng chiếm chỗ từng vật thể
-    ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 1;
-    for (const [bx, by, bw, bh] of solidBoxes) {{
+    // (a) Footprint & lề đệm vật thể
+    for (const f of FURNITURE) {{
+      const [bx, by, bw, bh] = f.footprint;
+      const p = f.pad || 0;
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 1;
       ctx.strokeRect(bx * TILE + 0.5, by * TILE + 0.5, bw * TILE - 1, bh * TILE - 1);
-    }}
-    // (c) Điểm neo ngồi & hướng ngồi
-    const dirVec = {{ down: [0, 6], up: [0, -6], left: [-6, 0], right: [6, 0] }};
-    for (const [id, cfg] of Object.entries(AGENTS)) {{
-      for (const [pt, d] of [[cfg.desk, cfg.workDir], [cfg.lounge, cfg.meetDir]]) {{
-        const sx = pt[0] * TILE + 8, sy = pt[1] * TILE + 8;
-        ctx.fillStyle = "#facc15";
-        ctx.fillRect(sx - 2, sy - 2, 4, 4);
-        const [vx, vy] = dirVec[d] || [0, 6];
-        ctx.strokeStyle = "#facc15";
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + vx, sy + vy);
-        ctx.stroke();
+      if (p > 0) {{
+        ctx.strokeStyle = "rgba(249, 115, 22, 0.7)";
+        ctx.strokeRect(bx * TILE - p + 0.5, by * TILE - p + 0.5, bw * TILE + p * 2 - 1, bh * TILE + p * 2 - 1);
       }}
     }}
-    // (b) Hộp chân nhân vật & (e) đường đi hiện tại
+    // (c) Điểm neo ngồi, ô tiếp cận & hướng ngồi
+    const dirVec = {{ down: [0, 6], up: [0, -6], left: [-6, 0], right: [6, 0] }};
+    for (const s of Object.values(SEATS)) {{
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+      ctx.strokeRect(s.approach[0] * TILE + 2, s.approach[1] * TILE + 2, TILE - 4, TILE - 4);
+      const sx = s.seatPx[0] + 8, sy = s.seatPx[1] + 12;
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(sx - 2, sy - 2, 4, 4);
+      const [vx, vy] = dirVec[s.dir] || [0, 6];
+      ctx.strokeStyle = "#facc15";
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + vx, sy + vy);
+      ctx.stroke();
+    }}
+    // (b) Hộp chân nhân vật & (e) đường đi
     for (const ag of Object.values(state.agents)) {{
       if (ag.path && ag.path.length > 0) {{
         ctx.strokeStyle = "#22c55e";
@@ -1607,21 +1796,21 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         for (const [px, py] of ag.path) ctx.lineTo(px * TILE + 8, py * TILE + 12);
         ctx.stroke();
       }}
+      const [fx1, fy1, fx2, fy2] = getFootbox(ag.px, ag.py);
       ctx.strokeStyle = "#22d3ee";
       ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(ag.px) + 3, Math.round(ag.py) + 10, 10, 6);
+      ctx.strokeRect(Math.round(fx1), Math.round(fy1), Math.round(fx2 - fx1), Math.round(fy2 - fy1));
     }}
     ctx.restore();
   }}
 
   function drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs) {{
     const sheet = imgs[ag.id];
-    const atDesk = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].desk[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].desk[1] * TILE) < 3;
-    const atLounge = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].lounge[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].lounge[1] * TILE) < 3;
-    const isSeated = atDesk || atLounge;
+    const seat = ag.seatId ? SEATS[ag.seatId] : null;
+    const isSeated = ag.seatPhase === "seated" && seat;
 
     let x = Math.round(ag.px) - 8;
-    let y = Math.round(ag.py) - 16 + (isSeated ? 2 : 0);
+    let y = Math.round(ag.py) - 16 + (isSeated ? (seat.sinkPx || 2) : 0);
     if (ag.status === "error" && !reduceMotion) {{
       x += Math.round(Math.sin(nowMs / 45) * 1.5);
     }} else if (ag.status === "working" && !reduceMotion && typeFrame === 1) {{
@@ -1636,8 +1825,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       : (ag.status === "working" ? dirBase + (typeFrame ? 1 : 0) : dirBase);
 
     if (sheet && sheet.complete && sheet.naturalWidth >= 768) {{
-      // Khi ngồi ghế, cắt bớt 3px phần bàn chân để trông như đang ngồi thật
-      const srcH = isSeated ? 29 : 32;
+      const srcH = isSeated ? (seat.cropH || 28) : 32;
       ctx.drawImage(sheet, frameCol * 32, 0, 32, srcH, x, y, 32, srcH);
     }} else {{
       // Nhân vật pixel tự vẽ bằng fillRect khi thiếu sprite (có màu áo, đầu, mắt theo hướng, bước chân)
@@ -1741,8 +1929,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     }}
     if (stepped) {{
       const ags = Object.values(state.agents);
-      const anyWalking = ags.some(a => a.path && a.path.length > 0);
-      const sig = ags.map(a => `${{a.gx}},${{a.gy}},${{a.dir}},${{a.status}},${{a.bubble}}`).join("|");
+      const anyWalking = ags.some(a => (a.path && a.path.length > 0) || a.seatPhase === "sliding" || a.seatPhase === "unseating");
+      const sig = ags.map(a => `${{a.gx}},${{a.gy}},${{a.dir}},${{a.status}},${{a.seatPhase}},${{a.bubble}}`).join("|");
       if (anyWalking || sig !== lastRenderSig || (now - lastDrawTs) >= 240) {{
         lastRenderSig = sig;
         lastDrawTs = now;
@@ -1750,6 +1938,18 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       }}
     }}
   }}, 33);
+
+  window.__OFFICE_DEBUG = {{
+    getAgents: () => Object.values(state.agents).map(a => ({{
+      id: a.id, gx: a.gx, gy: a.gy, px: a.px, py: a.py, dir: a.dir,
+      status: a.status, seatId: a.seatId, seatPhase: a.seatPhase,
+      footbox: getFootbox(a.px, a.py),
+      collides: collidesFurniture(a.px, a.py),
+    }})),
+    getFurniture: () => FURNITURE.map(f => ({{ id: f.id, footprint: f.footprint, pad: f.pad, zBaseY: f.zBaseY }})),
+    getSeats: () => SEATS,
+    setDebug: (v) => {{ debugEnabled = !!v; drawScene(performance.now()); }},
+  }};
 }})();
 </script>
 </body>
