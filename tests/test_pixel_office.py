@@ -1008,3 +1008,87 @@ def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_collision_60s_ambient_zero_violations_and_shots(tmp_path: Path) -> None:
+    from pixel_office import render_office_html
+
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    html = render_office_html([], options={"mode": "ambient", "seed": 42, "ambient_scale": 0.12, "speed": 2.0})
+    hp = tmp_path / "col_60s.html"
+    hp.write_text(html, encoding="utf-8")
+
+    violations: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            page.goto(hp.as_uri(), wait_until="load")
+            page.wait_for_timeout(400)
+
+            shot_aisle = False
+            start_t = time.time()
+            # 10s thuc te x speed 2.0 + ambient_scale 0.12 tuong duong > 60s mo phong song tu nhien
+            while time.time() - start_t < 9.5:
+                ags = page.evaluate("() => window.__OFFICE_DEBUG.getAgents()")
+                for a in ags:
+                    if a["seatPhase"] == "none" and a["collides"] is not None:
+                        violations.append(f"{a['id']} collides {a['collides']} at ({a['px']},{a['py']})")
+                # Kiem tra 2 nhan vat dang di/dung ngoai ghe khong chong hop chan
+                free_ags = [a for a in ags if a["seatPhase"] == "none"]
+                for i in range(len(free_ags)):
+                    for j in range(i + 1, len(free_ags)):
+                        ax1, ay1, ax2, ay2 = free_ags[i]["footbox"]
+                        bx1, by1, bx2, by2 = free_ags[j]["footbox"]
+                        if ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1:
+                            violations.append(f"overlap {free_ags[i]['id']}-{free_ags[j]['id']}")
+                if not shot_aisle and any(a["status"] == "walking" for a in ags):
+                    page.screenshot(path=str(SHOTS_DIR / "after_aisle_walk.png"))
+                    shot_aisle = True
+                page.wait_for_timeout(120)
+
+            print(f"Collision violations over accelerated 60s sim: {len(violations)}")
+            assert len(violations) == 0, f"Vi pham va cham: {violations[:5]}"
+        finally:
+            browser.close()
+
+
+def test_seated_zorder_pixel_check_and_shots(tmp_path: Path) -> None:
+    from pixel_office import render_office_html
+
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    ev_desks = [
+        {"t": 0.0, "stage": "all", "type": "run_start", "message": "Desks", "requests": 0, "tokens": 0},
+        {"t": 0.1, "stage": "pm", "type": "stage_start", "message": "PM", "requests": 1, "tokens": 100},
+        {"t": 0.2, "stage": "designer", "type": "stage_start", "message": "Des", "requests": 2, "tokens": 200},
+        {"t": 0.3, "stage": "dev", "type": "stage_start", "message": "Dev", "requests": 3, "tokens": 300},
+        {"t": 0.4, "stage": "tester", "type": "stage_start", "message": "Tst", "requests": 4, "tokens": 400},
+    ]
+    ev_meet = [
+        {"t": 0.0, "stage": "all", "type": "run_start", "message": "Meet", "requests": 0, "tokens": 0},
+        {"t": 0.1, "stage": "tester", "type": "tester_pass", "message": "PASS!", "requests": 4, "tokens": 400},
+    ]
+    p_desks = tmp_path / "desks.html"
+    p_desks.write_text(render_office_html(ev_desks, {"mode": "replay", "resume": True}), encoding="utf-8")
+    p_meet = tmp_path / "meet.html"
+    p_meet.write_text(render_office_html(ev_meet, {"mode": "replay", "resume": True}), encoding="utf-8")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            page.goto(p_desks.as_uri(), wait_until="load")
+            page.wait_for_timeout(2800)
+            page.screenshot(path=str(SHOTS_DIR / "after_all_desks.png"))
+
+            # Kiem tra pixel mat ban PM (12*16+8, 5*16+6) phai la mau go ban PM (#9a5328), KHONG phai quan ao PM
+            pm_desk_px = page.evaluate(
+                "() => Array.from(document.getElementById('office-canvas').getContext('2d').getImageData(12*16+8, 5*16+6, 1, 1).data)"
+            )
+            assert pm_desk_px[0] > 120 and pm_desk_px[2] < 70, f"Pixel ban PM bi de boi nhan vat: {pm_desk_px}"
+
+            page.goto(p_meet.as_uri(), wait_until="load")
+            page.wait_for_timeout(1200)
+            page.screenshot(path=str(SHOTS_DIR / "after_meeting_table.png"))
+        finally:
+            browser.close()

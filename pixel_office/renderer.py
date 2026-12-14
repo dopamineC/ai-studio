@@ -507,6 +507,16 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     return null;
   }}
 
+  function collidesOtherAgent(selfAg, px, py) {{
+    const [ax1, ay1, ax2, ay2] = getFootbox(px, py);
+    for (const other of Object.values(state.agents)) {{
+      if (other.id === selfAg.id || other.seatPhase !== "none") continue;
+      const [bx1, by1, bx2, by2] = getFootbox(other.px, other.py);
+      if (ax1 < bx2 && ax2 > bx1 && ay1 < by2 && ay2 > by1) return other.id;
+    }}
+    return null;
+  }}
+
   function isAdjacentToSolid(x, y) {{
     for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {{
       const nx = x + dx, ny = y + dy;
@@ -1295,9 +1305,17 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         }} else {{
           const candX = ag.px + (dx / dist) * movePx;
           const candY = ag.py + (dy / dist) * movePx;
-          if (!collidesFurniture(candX, candY)) {{
+          const hitOther = collidesOtherAgent(ag, candX, candY);
+          if (!collidesFurniture(candX, candY) && !hitOther) {{
             ag.px = candX;
             ag.py = candY;
+          }} else if (hitOther) {{
+            ag.stuckTime += dt;
+            if (ag.stuckTime > 0.6 && !ag.busy) {{
+              const dest = ag.path[ag.path.length - 1];
+              if (dest) ag.path = bfsPath(ag.gx, ag.gy, dest[0], dest[1], ag.id, true);
+              ag.stuckTime = 0;
+            }}
           }} else {{
             // Nudge nhẹ về tâm ô hiện tại nếu sát mép vật cản
             ag.px += (ag.gx * TILE - ag.px) * 0.4;
