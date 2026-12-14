@@ -24,7 +24,13 @@ from config import (
     mask_secrets,
 )
 from tools.file_tool import resolve_safe_path, safe_list_files, safe_read_file
-from pixel_office import LiveEventServer, load_demo_timeline, render_office_html, validate_timeline
+from pixel_office import (
+    LiveEventServer,
+    get_singleton_live_server,
+    load_demo_timeline,
+    render_office_html,
+    validate_timeline,
+)
 from workflow import StudioResult, run_studio
 
 st.set_page_config(
@@ -125,22 +131,29 @@ def _init_session_state() -> None:
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+    _get_singleton_live_server()
+
+
+@st.cache_resource
+def _get_singleton_live_server() -> LiveEventServer:
+    return get_singleton_live_server()
 
 
 def _stop_live_server() -> None:
     srv = st.session_state.get("live_server")
     if srv is not None:
         try:
-            srv.stop()
+            srv.mark_done()
         except Exception:
             pass
         st.session_state.live_server = None
 
 
 def _start_live_server(run_id: str, project_name: str) -> LiveEventServer:
-    _stop_live_server()
-    srv = LiveEventServer(run_id=run_id)
-    srv.start()
+    srv = _get_singleton_live_server()
+    if srv.port == 0:
+        srv.start()
+    srv.reset(run_id)
     st.session_state.live_server = srv
     st.session_state.live_run_id = run_id
     st.session_state.live_project_name = project_name

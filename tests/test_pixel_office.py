@@ -430,3 +430,29 @@ def test_live_server_security_cors_token_methods_and_sanitization() -> None:
     assert after_threads == before_threads or not any(
         t.name == "pixel-office-live" and t.is_alive() for t in threading.enumerate()
     )
+
+
+def test_live_server_singleton_across_5_reruns() -> None:
+    import threading
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    import app as app_mod
+
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(BASE_DIR / "app.py"), default_timeout=15)
+    ports: list[int] = []
+    thread_counts: list[int] = []
+
+    for i in range(5):
+        if i > 0 and at.text_input:
+            at.text_input[0].set_value(f"proj-{i}")
+        at.run()
+        assert not at.exception
+        srv = app_mod._get_singleton_live_server()
+        ports.append(srv.port)
+        alive_threads = [t for t in threading.enumerate() if t.name == "pixel-office-live" and t.is_alive()]
+        thread_counts.append(len(alive_threads))
+
+    assert len(set(ports)) == 1 and ports[0] > 0, f"Ky vong 1 cong duy nhat, nhan duoc: {ports}"
+    assert all(c == 1 for c in thread_counts), f"Ky vong 1 thread server, nhan duoc: {thread_counts}"
+    print(f"Singleton 5 reruns: port={ports[0]}, threads={thread_counts}")

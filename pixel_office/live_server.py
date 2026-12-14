@@ -244,3 +244,18 @@ class LiveEventServer:
         self._thread = None
         if th is not None and th.is_alive():
             th.join(timeout=1.0)
+
+
+_SINGLETON_LOCK = threading.Lock()
+_SINGLETON_SERVER: LiveEventServer | None = None
+
+
+def get_singleton_live_server() -> LiveEventServer:
+    """Trả về duy nhất một LiveEventServer cho toàn tiến trình (an toàn qua Streamlit rerun)."""
+    global _SINGLETON_SERVER
+    with _SINGLETON_LOCK:
+        if _SINGLETON_SERVER is None:
+            _SINGLETON_SERVER = LiveEventServer(run_id="")
+        if _SINGLETON_SERVER.port == 0 or _SINGLETON_SERVER._server is None:
+            _SINGLETON_SERVER.start()
+        return _SINGLETON_SERVER
