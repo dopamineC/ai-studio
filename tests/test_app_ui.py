@@ -24,9 +24,24 @@ def test_app_boots_and_shows_sidebar() -> None:
     assert "direct" in sidebar_md
 
 
-def test_app_select_existing_smoke_clock_and_preview() -> None:
-    smoke_dir = OUTPUT_DIR / "smoke-clock"
-    assert smoke_dir.exists(), "Can co output/smoke-clock tu smoke test Buoc 5"
+def test_app_select_existing_smoke_clock_and_preview(tmp_path, monkeypatch) -> None:
+    import app as app_mod
+    import config
+
+    fake_out = tmp_path / "output"
+    smoke_dir = fake_out / "smoke-clock"
+    smoke_dir.mkdir(parents=True)
+    (smoke_dir / "spec.md").write_text("# Smoke Clock\n", encoding="utf-8")
+    (smoke_dir / "style.css").write_text("body { color: #111; }\n", encoding="utf-8")
+    (smoke_dir / "script.js").write_text("console.log('ok');\n", encoding="utf-8")
+    (smoke_dir / "index.html").write_text(
+        '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head>'
+        '<body><h1>Hello</h1><script src="script.js"></script></body></html>',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", fake_out)
+    monkeypatch.setattr(app_mod, "OUTPUT_DIR", fake_out)
 
     at = AppTest.from_file(APP_PATH, default_timeout=15)
     at.run()
