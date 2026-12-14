@@ -345,7 +345,7 @@ def _merge_token_dict(target: dict[str, int], extra: dict[str, int]) -> None:
 
 def _call_direct_llm(agent: Agent, user_prompt: str, agent_label: str, on_log: LogCallback | None) -> str:
     model_name = getattr(agent.llm, "model", "")
-    _emit(on_log, agent_label, f"Dang goi LLM (direct) voi model `{model_name}`...")
+    _emit(on_log, agent_label, f"Đang gọi LLM (direct) với model `{model_name}`...")
     system_prompt = f"Vai tro: {agent.role}\nMuc tieu: {agent.goal}\n\n{agent.backstory}"
     response = call_with_retry(
         agent.llm.call,
@@ -415,7 +415,7 @@ def _make_step_callback(agent_label: str, on_log: LogCallback | None) -> Callabl
         tool_name = getattr(step_output, "tool", None)
         if tool_name:
             tool_input = str(getattr(step_output, "tool_input", ""))[:120]
-            _emit(on_log, agent_label, f"Dang goi tool `{tool_name}` ({tool_input})")
+            _emit(on_log, agent_label, f"Đang gọi tool `{tool_name}` ({tool_input})")
             return
         text = str(getattr(step_output, "text", step_output)).strip()
         if text:
@@ -443,7 +443,7 @@ def run_pm(
     if mode == "tool":
         def _run_tool(agent: Agent) -> str:
             model_name = getattr(agent.llm, "model", "")
-            _emit(on_log, "PM", f"Dang chay che do tool voi model `{model_name}`...")
+            _emit(on_log, "PM", f"Đang chạy chế độ tool với model `{model_name}`...")
             task = Task(
                 description=(
                     f"Yeu cau nguoi dung:\n{request}\n\n"
@@ -495,7 +495,7 @@ def run_pm(
     spec_text = safe_read_file(project_dir, "spec.md")
     spec_ok, spec_errs = validate_spec(spec_text)
     if not spec_ok and mode != "tool":
-        _emit(on_log, "PM", f"[Canh bao spec] Phat hien {len(spec_errs)} loi trong spec.md. Goi lai PM toi da 1 lan...")
+        _emit(on_log, "PM", f"[Cảnh báo spec] Phát hiện {len(spec_errs)} lỗi trong spec.md. Gọi lại PM tối đa 1 lần...")
         pm_retries = 1
         err_list = "\n".join(f"- {e}" for e in spec_errs)
         retry_prompt = (
@@ -526,7 +526,7 @@ def run_pm(
         spec_ok2, spec_errs2 = validate_spec(spec_text2)
         if not spec_ok2:
             spec_warnings = spec_errs2
-            _emit(on_log, "PM", f"[Canh bao spec] Van con loi sau 1 lan sua ({len(spec_errs2)} canh bao); chuyen tieu chi lien quan sang manual.")
+            _emit(on_log, "PM", f"[Cảnh báo spec] Vẫn còn lỗi sau 1 lần sửa ({len(spec_errs2)} cảnh báo); chuyển tiêu chí liên quan sang manual.")
 
     return True, None, None, model_counts, pm_retries, spec_warnings
 
@@ -543,7 +543,7 @@ def run_designer(
     if mode == "tool":
         def _run_tool(agent: Agent) -> str:
             model_name = getattr(agent.llm, "model", "")
-            _emit(on_log, "Designer", f"Dang chay che do tool voi model `{model_name}`...")
+            _emit(on_log, "Designer", f"Đang chạy chế độ tool với model `{model_name}`...")
             task = Task(
                 description="Doc `spec.md` va dung `write_project_file` ghi `design.css` (<= 40 dong).",
                 expected_output="Da ghi design.css.",
@@ -617,7 +617,7 @@ def run_dev(
     if mode == "tool" and not fix_errors:
         def _run_tool(agent: Agent) -> str:
             model_name = getattr(agent.llm, "model", "")
-            _emit(on_log, "Dev", f"Dang chay che do tool voi model `{model_name}`...")
+            _emit(on_log, "Dev", f"Đang chạy chế độ tool với model `{model_name}`...")
             task = Task(
                 description=(
                     "1. Goi `read_project_file` doc `spec.md` (va `design.css` neu co).\n"
@@ -714,7 +714,7 @@ def run_dev(
         _emit(on_log, "Dev", f"[Canh bao] {w}")
     for fname, content in accepted.items():
         if fname in PROTECTED_BASE_ASSETS:
-            _emit(on_log, "Dev", f"[Canh bao] Bo qua '{fname}' vi la file nen duoc bao ve.")
+            _emit(on_log, "Dev", f"[Cảnh báo] Bỏ qua '{fname}' vì là file nền được bảo vệ.")
             continue
         safe_write_file(project_dir, fname, content)
 
@@ -744,7 +744,7 @@ def run_dev(
             _emit(on_log, "Dev", f"[Canh bao] {w}")
         for fname, content in accepted2.items():
             if fname in PROTECTED_BASE_ASSETS:
-                _emit(on_log, "Dev", f"[Canh bao] Bo qua '{fname}' vi la file nen duoc bao ve.")
+                _emit(on_log, "Dev", f"[Cảnh báo] Bỏ qua '{fname}' vì là file nền được bảo vệ.")
                 continue
             safe_write_file(project_dir, fname, content)
 
@@ -1004,7 +1004,7 @@ def run_studio(
             if key == "tester":
                 continue
             label = {"pm": "PM", "designer": "Designer", "dev": "Dev"}[key]
-            _emit(on_log, label, f"Bat dau giai doan {label} (mode={get_agent_mode(key)})...")
+            _emit(on_log, label, f"Bắt đầu giai đoạn {label} (mode={get_agent_mode(key)})...")
             emitter.emit(
                 key,
                 "stage_start",
@@ -1032,12 +1032,12 @@ def run_studio(
             if not ok:
                 # Neu Dev fail kiem tra HTML nhung co Tester trong pipeline -> de Tester + Fix Loop xu ly!
                 if key == "dev" and "tester" in selected_keys and (project_dir / "index.html").exists():
-                    _emit(on_log, label, f"[Canh bao] {err_msg} (Chuyen sang Tester kiem tra & sua loi)")
+                    _emit(on_log, label, f"[Cảnh báo] {err_msg} (Chuyển sang Tester kiểm tra & sửa lỗi)")
                 else:
                     _emit(on_log, label, f"[THAT BAI] {err_msg} ({dt}s)")
                     return _build_error_result("lỗi hệ thống", err_msg or f"Stage {label} that bai.")
             else:
-                _emit(on_log, label, f"Hoan thanh {label} trong {dt}s ({sum(counts.values())} LLM requests).")
+                _emit(on_log, label, f"Hoàn thành {label} trong {dt}s ({sum(counts.values())} LLM requests).")
                 if key == "designer" and (project_dir / "designer_meta.json").exists():
                     try:
                         designer_theme = json.loads((project_dir / "designer_meta.json").read_text(encoding="utf-8"))
@@ -1059,7 +1059,7 @@ def run_studio(
             spec_suspect_retried = False
             for round_idx in range(MAX_FIX_ROUNDS + 1):
                 tester_label = "Tester" if round_idx == 0 else f"Tester (vong {round_idx})"
-                _emit(on_log, "Tester", f"Bat dau kiem tra ({tester_label})...")
+                _emit(on_log, "Tester", f"Bắt đầu kiểm tra ({tester_label})...")
                 emitter.emit(
                     "tester",
                     "stage_start",
@@ -1085,7 +1085,7 @@ def run_studio(
                 verdict = "PASS" if passed else "FAIL"
                 tester_verdicts.append(verdict)
                 remaining_errors = errors
-                _emit(on_log, "Tester", f"Hoan thanh {tester_label}: {verdict} trong {dt}s.")
+                _emit(on_log, "Tester", f"Hoàn thành {tester_label}: {verdict} trong {dt}s.")
 
                 if passed:
                     emitter.emit(
@@ -1182,7 +1182,7 @@ def run_studio(
 
                 # Goi Dev sua loi
                 fix_rounds += 1
-                _emit(on_log, "Dev", f"Bat dau Dev sua loi (vong {fix_rounds}/{MAX_FIX_ROUNDS})...")
+                _emit(on_log, "Dev", f"Bắt đầu Dev sửa lỗi (vòng {fix_rounds}/{MAX_FIX_ROUNDS})...")
                 emitter.emit(
                     "dev",
                     "fix_round",
@@ -1200,7 +1200,7 @@ def run_studio(
                 _record_stage("Dev", dt_fix, fix_counts)
                 if fix_html is not None:
                     html_check = fix_html
-                _emit(on_log, "Dev", f"Hoan thanh Dev sua loi (vong {fix_rounds}) trong {dt_fix}s.")
+                _emit(on_log, "Dev", f"Hoàn thành Dev sửa lỗi (vòng {fix_rounds}) trong {dt_fix}s.")
                 emitter.emit(
                     "dev",
                     "stage_end",
@@ -1233,7 +1233,7 @@ def run_studio(
             final_status=final_status,
             theme=(designer_theme or {}).get("theme"),
         )
-        _emit(on_log, "Studio", f"Hoan tat ({final_status}) trong {total_time}s ({total_reqs} LLM requests). Files: {files}")
+        _emit(on_log, "Studio", f"Hoàn tất ({final_status}) trong {total_time}s ({total_reqs} LLM requests). Files: {files}")
         return StudioResult(
             success=True,
             project_name=safe_name,

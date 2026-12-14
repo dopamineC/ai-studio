@@ -206,11 +206,11 @@ def _start_background_run(
         safe_msg = mask_secrets(message)
         q.put(("log", f"[{ts}] [{agent}] {safe_msg}"))
         if agent in ("PM", "Designer", "Dev", "Tester"):
-            if "sua loi (vong" in safe_msg and "Bat dau" in safe_msg:
+            if ("sửa lỗi (vòng" in safe_msg or "sua loi (vong" in safe_msg) and ("Bắt đầu" in safe_msg or "Bat dau" in safe_msg):
                 q.put(("stage", "Dev", "Sửa lỗi..."))
-            elif "Bat dau" in safe_msg:
+            elif "Bắt đầu" in safe_msg or "Bat dau" in safe_msg:
                 q.put(("stage", agent, "Đang chạy..."))
-            elif "Hoan thanh" in safe_msg:
+            elif "Hoàn thành" in safe_msg or "Hoan thanh" in safe_msg:
                 if agent == "Tester" and ": FAIL" in safe_msg:
                     q.put(("stage", agent, "FAIL"))
                 elif agent == "Tester" and ": PASS" in safe_msg:
@@ -651,7 +651,7 @@ def main() -> None:
                 if proj_dir.exists():
                     b1, b2 = st.columns(2)
                     with b1:
-                        zip_bytes = _build_project_zip(last_res.project_name, last_res.files)
+                        zip_bytes = _build_project_zip(proj_dir, last_res.files)
                         st.download_button(
                             "Tải zip",
                             data=zip_bytes,
