@@ -10,5 +10,6 @@
    - CLI: `python run_stage.py --project <ten_du_an> --stage designer|dev|tester`
    - Giao diện Streamlit: chọn dự án ở sidebar -> mục **Chạy lại riêng stage** -> chọn stage (`designer` / `dev` / `tester`) -> bấm **Chạy lại stage đã chọn**.
 8. **Văn phòng Pixel 2D (`pixel_office`)**:
-   - Xem trực tiếp ở tab **Văn phòng** khi chạy thật, hoặc bấm **Chạy thử (không tốn request)** để demo khi hết quota.
+   - Tab đầu tiên **Văn phòng** (bố cục `7:3`): cảnh pixel sống tự nhiên bên trái + thẻ **Giao việc** bên phải; tab **Sản phẩm** chứa xem trước, file, báo cáo Tester và nút chạy lại từng stage.
+   - Bấm **Hội thoại** / **Đi lại tự nhiên** trên thanh điều khiển cảnh để bật/tắt nhanh khi trình bày; thêm câu thoại tại `pixel_office/chatter.json` (`<= 40` ký tự/câu).
    - Dự phòng máy yếu/giật hoặc thiếu sprite: đặt `PIXEL_OFFICE_NO_ASSETS=1` để dùng hình vẽ `fillRect` siêu nhẹ; xem thêm `pixel_office/assets/README_ASSETS.md`.

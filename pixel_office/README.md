@@ -3,15 +3,15 @@
 Lấy cảm hứng từ Pixel Agents (MIT).
 Tài nguyên đồ họa ngoài được loại khỏi git (`.gitignore`); xem hướng dẫn tải & giấy phép tại `pixel_office/assets/README_ASSETS.md` và `pixel_office/assets/CREDITS.md`. Nếu máy chưa có sprite, `render_office_html()` tự động chuyển sang **chế độ hình vẽ đơn giản (`fillRect`)** và hiển thị thông báo trên HUD.
 
-## Kiến trúc (Nấc 1 & Nấc 2)
-- **Lưới & Tỷ lệ:** Canvas gốc `28 x 15` ô (`448 x 240px`), 2 phòng (phòng làm việc bên trái + phòng họp tròn bên phải nối qua cửa `y = 6..9`), `image-rendering: pixelated`, không cuộn ngang ở `375px` và `1280px`.
-- **Tìm đường thẳng tối thiểu rẽ ngoặt:** `bfsPath(sx, sy, tx, ty)` ưu tiên đi thẳng để tránh nhân vật xoay hướng zig-zag.
-- **Luồng sự kiện live (`Nấc 2`):**
-  - `workflow.py` (`OfficeEventEmitter`) phát sự kiện thread-safe tại các mốc `run_start`, `stage_start`, `stage_end`, `tester_fail`, `fix_round`, `tester_pass`, `run_end` (luôn phát trong `try/finally`), ghi ra `output/<project>/events.json` và đẩy vào `LiveEventServer` (`pixel_office/live_server.py`, chỉ nghe `127.0.0.1` cổng tự chọn).
-  - Iframe trong tab **Văn phòng** poll `/events?since=<idx>` mỗi `350ms` nên đổi trạng thái trong `< 0.5s` mà không nháy lại iframe; khi chuyển tab quay lại sẽ dùng `resume=True` tua nhanh tới trạng thái hiện tại.
-- **Chạy thử & Xem lại (không tốn quota):**
-  - Bấm **"Chạy thử (không tốn request)"** trong tab **Văn phòng** để phát `replay_demo.json` qua đúng đường ống live.
-  - Chọn dự án cũ ở sidebar để phát lại `output/<project>/events.json` (dự án cũ chưa có `events.json` sẽ báo rõ và dùng kịch bản mẫu).
+## Bố cục & Chế độ sống tự nhiên
+- **Bố cục trung tâm (`app.py`):** Tab đầu tiên là **Văn phòng** chia 2 cột `7:3` (cảnh pixel bên trái dùng HTML ổn định không nháy khi rerun; thẻ **Giao việc** bên phải). Tab thứ hai là **Sản phẩm** (xem trước, file, báo cáo Tester, ảnh chụp, chạy lại từng stage và phát lại `events.json`).
+- **Đạo diễn sống tự nhiên (`renderer.py`):** Khi mở trang không có lượt chạy, nhân vật tự động dạo quanh các điểm (máy lọc nước, sofa, tủ sách, bảng trắng, máy in, cây cảnh), ngồi làm việc nhẹ và trò chuyện 2–4 câu theo cặp vai trò/bối cảnh. Khi có `stage_start`, nhân vật hủy hoạt động rảnh và đi bộ từ vị trí hiện tại về bàn (không dịch chuyển tức thời). Sau `run_end`, giữ dòng `"Lượt gần nhất: ..."` rồi tản ra sống tiếp từ chỗ đang đứng.
+- **Tắt/bật hội thoại & tối ưu hiệu năng:** Dùng 2 nút **Hội thoại: Bật/Tắt** và **Đi lại tự nhiên: Bật/Tắt** ngay trên thanh điều khiển cảnh. Logic chạy ở `30 Hz` và tự tạm dừng khi tab ẩn (`document.hidden`) hoặc iframe nằm ngoài khung nhìn (`IntersectionObserver`).
+- **Thêm câu mẫu (`pixel_office/chatter.json`):** Thêm câu tiếng Việt `<= 40` ký tự vào các nhóm `contexts` (`startup`, `idle_general`, `after_pass_r1`, `after_fix_pass`, `after_quota_error`, `after_request_limit`) hoặc `pairs` (`pm_dev`, `dev_tester`, ...); chỉ được dùng chỗ trống an toàn `{fix_round}` và `{requests}`.
+
+## Luồng sự kiện live (`LiveEventServer`)
+- `workflow.py` (`OfficeEventEmitter`) phát sự kiện thread-safe (`run_start`, `stage_start`, `stage_end`, `tester_fail`, `fix_round`, `tester_pass`, `run_end`), ghi `output/<project>/events.json` và đẩy vào `LiveEventServer` (`127.0.0.1`, cổng tự chọn, yêu cầu token ngẫu nhiên & khóa CORS chỉ cho localhost).
+- Nhãn HUD: `SỐNG TỰ NHIÊN`, `KỊCH BẢN MẪU`, `LƯỢT THẬT`, `XEM LẠI`.
 
 ## Định dạng sự kiện (`events.json` / `replay_demo.json`)
 ```json
