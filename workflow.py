@@ -1170,6 +1170,11 @@ def run_studio(
                     return _build_error_result("dừng vì không có tiến triển", msg)
                 prev_fail_sig = fail_sig
 
+                if "dev" not in selected_keys:
+                    msg = f"Tester phat hien {len(remaining_errors)} loi (chi chay rieng Tester)."
+                    _emit(on_log, "Tester", f"[FAIL] {msg}")
+                    return _build_error_result("FAIL", msg)
+
                 if round_idx >= MAX_FIX_ROUNDS:
                     msg = f"FAIL sau {fix_rounds} vong sua loi. Con {len(remaining_errors)} loi."
                     _emit(on_log, "Studio", f"[FAIL] {msg}")
@@ -1205,6 +1210,57 @@ def run_studio(
                     fix_round=fix_rounds,
                 )
 
+        total_time = round(time.perf_counter() - total_start, 2)
+        total_reqs = sum(model_requests.values())
+        files = _collect_project_files(project_dir)
+        report_p = project_dir / "test_report.md"
+        meta_p = project_dir / "designer_meta.json"
+        if meta_p.exists():
+            try:
+                designer_theme = json.loads(meta_p.read_text(encoding="utf-8"))
+            except Exception:
+                designer_theme = None
+
+        final_status = "PASS" if ("tester" in selected_keys and tester_verdicts and tester_verdicts[-1] == "PASS") else "PASS"
+
+        emitter.emit(
+            "all",
+            "run_end",
+            f"Hoàn tất ({final_status}) trong {total_time}s.",
+            requests=total_reqs,
+            tokens=sum(v.get("total_tokens", 0) for v in model_tokens.values()),
+            fix_round=fix_rounds,
+            final_status=final_status,
+            theme=(designer_theme or {}).get("theme"),
+        )
+        _emit(on_log, "Studio", f"Hoan tat ({final_status}) trong {total_time}s ({total_reqs} LLM requests). Files: {files}")
+        return StudioResult(
+            success=True,
+            project_name=safe_name,
+            project_dir=str(project_dir),
+            files=files,
+            stage_timings=stage_timings,
+            stage_requests=stage_requests,
+            model_requests=model_requests,
+            llm_request_count=total_reqs,
+            stage_tokens=stage_tokens,
+            model_tokens=model_tokens,
+            total_tokens=sum(v.get("total_tokens", 0) for v in model_tokens.values()),
+            total_time=total_time,
+            html_check=html_check,
+            fix_rounds=fix_rounds,
+            pm_retries=pm_retries,
+            tester_verdicts=tester_verdicts,
+            remaining_errors=[],
+            spec_warnings=spec_warnings,
+            test_report_path=str(report_p) if report_p.exists() else None,
+            screenshot_path=screenshot_path,
+            screenshot_mobile_path=screenshot_mobile_path,
+            designer_theme=designer_theme,
+            final_status=final_status,
+            events=list(emitter.events),
+        )
+
     except RequestLimitError as exc:
         msg = mask_secrets(str(exc))
         _emit(on_log, "Studio", f"[GIOI HAN REQUEST] {msg}")
@@ -1228,54 +1284,3 @@ def run_studio(
                 fix_round=fix_rounds,
                 final_status="lỗi hệ thống",
             )
-
-    total_time = round(time.perf_counter() - total_start, 2)
-    total_reqs = sum(model_requests.values())
-    files = _collect_project_files(project_dir)
-    report_p = project_dir / "test_report.md"
-    meta_p = project_dir / "designer_meta.json"
-    if meta_p.exists():
-        try:
-            designer_theme = json.loads(meta_p.read_text(encoding="utf-8"))
-        except Exception:
-            designer_theme = None
-
-    final_status = "PASS" if ("tester" in selected_keys and tester_verdicts and tester_verdicts[-1] == "PASS") else "PASS"
-
-    emitter.emit(
-        "all",
-        "run_end",
-        f"Hoàn tất ({final_status}) trong {total_time}s.",
-        requests=total_reqs,
-        tokens=sum(v.get("total_tokens", 0) for v in model_tokens.values()),
-        fix_round=fix_rounds,
-        final_status=final_status,
-        theme=(designer_theme or {}).get("theme"),
-    )
-    _emit(on_log, "Studio", f"Hoan tat ({final_status}) trong {total_time}s ({total_reqs} LLM requests). Files: {files}")
-    return StudioResult(
-        success=True,
-        project_name=safe_name,
-        project_dir=str(project_dir),
-        files=files,
-        stage_timings=stage_timings,
-        stage_requests=stage_requests,
-        model_requests=model_requests,
-        llm_request_count=total_reqs,
-        stage_tokens=stage_tokens,
-        model_tokens=model_tokens,
-        total_tokens=sum(v.get("total_tokens", 0) for v in model_tokens.values()),
-        total_time=total_time,
-        html_check=html_check,
-        fix_rounds=fix_rounds,
-        pm_retries=pm_retries,
-        tester_verdicts=tester_verdicts,
-        remaining_errors=[],
-        spec_warnings=spec_warnings,
-        test_report_path=str(report_p) if report_p.exists() else None,
-        screenshot_path=screenshot_path,
-        screenshot_mobile_path=screenshot_mobile_path,
-        designer_theme=designer_theme,
-        final_status=final_status,
-        events=list(emitter.events),
-    )

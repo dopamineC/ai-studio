@@ -456,3 +456,80 @@ def test_live_server_singleton_across_5_reruns() -> None:
     assert len(set(ports)) == 1 and ports[0] > 0, f"Ky vong 1 cong duy nhat, nhan duoc: {ports}"
     assert all(c == 1 for c in thread_counts), f"Ky vong 1 thread server, nhan duoc: {thread_counts}"
     print(f"Singleton 5 reruns: port={ports[0]}, threads={thread_counts}")
+
+
+def test_single_stage_rerun_emits_only_selected_stage_events(tmp_path: Path, monkeypatch) -> None:
+    import config
+    import workflow
+    from pixel_office import render_office_html
+
+    fake_out = tmp_path / "output"
+    proj = fake_out / "chi-tieu-bug"
+    proj.mkdir(parents=True)
+    (proj / "spec.md").write_text(
+        "# Spec\n## Mục tiêu\nApp\n## Tính năng\n- Test\n## Yêu cầu giao diện\n- Don gian\n"
+        "## Giao diện bắt buộc\n### Phần tử tĩnh\n- `#app`: khung\n"
+        "## Tiêu chí nghiệm thu\n- [ ] Co khung {check: contract_ids_present}\n",
+        encoding="utf-8",
+    )
+    (proj / "index.html").write_text(
+        '<!doctype html><html><body><div id="app"></div><img src="https://evil.example.com/a.png"></body></html>',
+        encoding="utf-8",
+    )
+    (proj / "style.css").write_text("body { margin: 0; }\n", encoding="utf-8")
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", fake_out)
+    monkeypatch.setattr(workflow, "OUTPUT_DIR", fake_out)
+    monkeypatch.setenv("TESTER_USE_BROWSER", "false")
+
+    seen_tester: list[dict] = []
+    res_tester = workflow.run_studio(
+        request="",
+        project_name="chi-tieu-bug",
+        stages=["tester"],
+        reuse_existing=True,
+        on_event=seen_tester.append,
+    )
+    assert res_tester.llm_request_count == 0
+    assert res_tester.tester_verdicts == ["FAIL"]
+    types_tester = [(e["type"], e["stage"]) for e in seen_tester]
+    assert types_tester == [
+        ("run_start", "all"),
+        ("stage_start", "tester"),
+        ("tester_fail", "tester"),
+        ("run_end", "all"),
+    ]
+    assert (proj / "events.json").exists()
+    html = render_office_html(seen_tester, options={"project_name": "chi-tieu-bug"})
+    assert "Tester" in html
+
+    # Chay rieng stage Dev (mock LLM) -> chi phat su kien cua Dev
+    monkeypatch.setattr(
+        workflow,
+        "_call_direct_llm",
+        lambda agent, prompt, label, on_log, budget_state=None: (
+            "=== FILE: index.html ===\n<!doctype html><html><body><div id=\"app\">OK</div></body></html>\n=== END FILE ===\n"
+            "=== FILE: style.css ===\nbody { margin: 0; }\n=== END FILE ===\n"
+        ),
+    )
+    from types import SimpleNamespace
+    monkeypatch.setattr(
+        workflow,
+        "create_dev_agent",
+        lambda project_dir, model_name=None: SimpleNamespace(llm=SimpleNamespace(model="mock-dev")),
+    )
+    seen_dev: list[dict] = []
+    res_dev = workflow.run_studio(
+        request="sua loi",
+        project_name="chi-tieu-bug",
+        stages=["dev"],
+        reuse_existing=True,
+        on_event=seen_dev.append,
+    )
+    assert res_dev.success is True
+    assert [(e["type"], e["stage"]) for e in seen_dev] == [
+        ("run_start", "all"),
+        ("stage_start", "dev"),
+        ("stage_end", "dev"),
+        ("run_end", "all"),
+    ]
