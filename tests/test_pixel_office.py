@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import os
+import socket
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
 from streamlit.testing.v1 import AppTest
 
-from pixel_office import load_demo_timeline, render_office_html, validate_timeline
+from pixel_office import LiveEventServer, load_demo_timeline, render_office_html, validate_timeline
+from workflow import OfficeEventEmitter, run_studio
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SHOTS_DIR = BASE_DIR / "pixel_office" / "_shots"
@@ -177,3 +184,164 @@ def test_app_pixel_office_tab_renders_cleanly() -> None:
     assert not at.exception
     tab_labels = [t.label for t in at.tabs]
     assert "Văn phòng" in tab_labels
+    assert any("Chạy thử" in b.label for b in at.button)
+
+
+def test_emit_event_safety_threadsafe_and_run_end_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 1. Khong ghi du lieu nhay cam, cat message <= 80 ky tu, loi ghi file khong crash
+    em = OfficeEventEmitter(project_dir=tmp_path, run_id="r1", start_ts=time.perf_counter())
+    ev = em.emit(
+        "pm",
+        "stage_start",
+        "Key bi mat gsk_abcdefghijklmnopqrstuvwxyz123456 va noi dung rat dai " + ("x" * 100),
+        requests=1,
+        tokens=500,
+    )
+    assert ev is not None
+    assert "gsk_abcdefghijklmnopqrstuvwxyz123456" not in ev["message"]
+    assert len(ev["message"]) <= 80
+    assert (tmp_path / "events.json").exists()
+
+    # Loi ghi file khong lam crash
+    monkeypatch.setattr(Path, "write_text", lambda *a, **kw: (_ for _ in ()).throw(OSError("disk full")))
+    ev2 = em.emit("dev", "stage_start", "Dang chay Dev", requests=2, tokens=900)
+    assert ev2 is not None
+    monkeypatch.undo()
+
+    # 2. Thread-safe khi nhieu thread cung emit
+    em_ts = OfficeEventEmitter(project_dir=tmp_path, run_id="r2", start_ts=time.perf_counter())
+
+    def _spam(tid: int) -> None:
+        for i in range(15):
+            em_ts.emit("dev", "stage_start", f"Thread {tid} step {i}", requests=i, tokens=i * 10)
+
+    threads = [threading.Thread(target=_spam, args=(t,)) for t in range(6)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len(em_ts.events) == 90
+    parsed = validate_timeline(json.loads((tmp_path / "events.json").read_text(encoding="utf-8")))
+    assert len(parsed) == 90
+
+    # 3. run_end luon duoc phat ke ca khi workflow nem ngoai le
+    import workflow as wf
+
+    monkeypatch.setattr(wf, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(wf, "run_pm", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom_secret_AIza1234567890")))
+    collected: list[dict] = []
+    res = run_studio(
+        request="lam trang web",
+        project_name="err-proj",
+        stages=["pm"],
+        on_event=collected.append,
+    )
+    assert res.success is False
+    assert collected[0]["type"] == "run_start"
+    assert collected[-1]["type"] == "run_end"
+    assert "AIza1234567890" not in json.dumps(collected, ensure_ascii=False)
+    validated = validate_timeline(collected)
+    assert validated[-1]["type"] == "run_end"
+
+    # 4. LiveEventServer khong ro cong/thread sau stop()
+    srv = LiveEventServer(run_id="srv1")
+    port = srv.start()
+    assert port > 0
+    srv.push({"t": 0.1, "stage": "pm", "type": "stage_start", "message": "Hi", "requests": 1, "tokens": 10})
+    assert len(srv.snapshot()) == 1
+    srv.stop()
+
+
+def test_streamlit_live_demo_playwright_and_shots(tmp_path: Path) -> None:
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(BASE_DIR / "app.py"),
+            "--server.headless",
+            "true",
+            "--server.port",
+            str(port),
+            "--browser.gatherUsageStats",
+            "false",
+        ],
+        cwd=str(BASE_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        # Cho Streamlit san sang
+        ready = False
+        for _ in range(40):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.35)
+        assert ready, "Streamlit khong khoi dong kip"
+
+        stages_seen: list[str] = []
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
+                # Bam sang tab Van phong
+                page.get_by_role("tab", name="Văn phòng").click()
+                page.wait_for_timeout(400)
+                page.get_by_role("button", name="Chạy thử (không tốn request)").click()
+
+                # Doi iframe live xuat hien va theo doi trang thai HUD
+                deadline = time.time() + 26.0
+                got_start = got_dev = got_fail = got_pass = False
+                while time.time() < deadline and not (got_start and got_dev and got_fail and got_pass):
+                    frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
+                    if frame is not None:
+                        try:
+                            hud_st = frame.locator("#hud-stage").inner_text(timeout=300)
+                            st_line = frame.locator("#status-line").inner_text(timeout=300)
+                            if hud_st not in stages_seen:
+                                stages_seen.append(hud_st)
+                            if not got_start and ("PM" in hud_st or "BẮT ĐẦU" in hud_st):
+                                got_start = True
+                                page.screenshot(path=str(SHOTS_DIR / "live_01_start.png"))
+                            if not got_dev and "DEV" in hud_st:
+                                got_dev = True
+                                page.screenshot(path=str(SHOTS_DIR / "live_02_dev_working.png"))
+                            if not got_fail and ("FAIL" in st_line or "báo Dev sửa" in st_line):
+                                got_fail = True
+                                page.screenshot(path=str(SHOTS_DIR / "live_03_tester_fail.png"))
+                            if not got_pass and ("Hoàn tất" in st_line or "PASS" in st_line):
+                                got_pass = True
+                                page.screenshot(path=str(SHOTS_DIR / "live_04_celebration.png"))
+                        except Exception:
+                            pass
+                    page.wait_for_timeout(250)
+
+                assert got_start and got_dev and got_fail and got_pass, f"Thieu moc live: {stages_seen}"
+                # Do tong RAM Streamlit + Chromium cua phien test nay
+                ps_cmd = (
+                    f"$pids = @({proc.pid}); "
+                    "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'chrom|headless' } | ForEach-Object { $pids += $_.ProcessId }; "
+                    "$sum = (Get-Process -Id $pids -ErrorAction SilentlyContinue | Measure-Object -Property WorkingSet64 -Sum).Sum; "
+                    "[math]::Round($sum / 1MB, 1)"
+                )
+                ram_res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True)
+                print("Streamlit + Chromium RAM MB:", ram_res.stdout.strip())
+            finally:
+                browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
