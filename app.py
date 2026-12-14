@@ -527,6 +527,7 @@ def main() -> None:
                         "autoplay": True,
                         "speed": 1.0,
                         "live_port": srv.port,
+                        "live_token": srv.token,
                         "live_run_id": st.session_state.live_run_id,
                         "live_mode": True,
                         "resume": len(cur_events) > 1,

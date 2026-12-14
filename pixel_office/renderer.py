@@ -120,6 +120,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     live_port = opts.get("live_port")
     if live_port is not None:
         live_port = int(live_port)
+    live_token = str(opts.get("live_token") or "")
     live_mode = bool(opts.get("live_mode", bool(live_port)))
     live_run_id = str(opts.get("live_run_id") or "")
     resume = bool(opts.get("resume", False))
@@ -134,6 +135,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         "speed": init_speed,
         "missingAssets": missing_assets,
         "livePort": live_port,
+        "liveToken": live_token,
         "liveMode": live_mode,
         "liveRunId": live_run_id,
         "resume": resume,
@@ -673,8 +675,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     state.evIndex = DATA.events.length;
     if (DATA.livePort) {{
       const pollTimer = setInterval(() => {{
-        const url = ["ht", "tp://127.0.0.1:", DATA.livePort, "/events?since=", liveIdx, "&run_id=", encodeURIComponent(DATA.liveRunId || "")].join("");
-        fetch(url).then(r => r.json()).then(res => {{
+        const url = ["ht", "tp://127.0.0.1:", DATA.livePort, "/events?since=", liveIdx, "&run_id=", encodeURIComponent(DATA.liveRunId || ""), "&token=", encodeURIComponent(DATA.liveToken || "")].join("");
+        fetch(url).then(r => r.ok ? r.json() : null).then(res => {{
           if (res && Array.isArray(res.events) && res.events.length > 0) {{
             for (const ev of res.events) {{
               DATA.events.push(ev);

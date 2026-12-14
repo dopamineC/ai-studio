@@ -345,3 +345,88 @@ def test_streamlit_live_demo_playwright_and_shots(tmp_path: Path) -> None:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_live_server_security_cors_token_methods_and_sanitization() -> None:
+    import http.client
+    import threading
+    from pixel_office import LiveEventServer
+
+    before_threads = {t.ident for t in threading.enumerate()}
+    srv = LiveEventServer(run_id="sec1")
+    port = srv.start()
+    try:
+        assert srv._server is not None
+        assert srv._server.server_address[0] == "127.0.0.1"
+        assert port > 0
+        assert len(srv.token) >= 16
+
+        # Day su kien co truong thua va chuoi giong API key
+        srv.push({
+            "t": 0.2,
+            "stage": "pm",
+            "type": "stage_start",
+            "message": "Loi key gsk_abcdefghijklmnopqrstuvwxyz123456 va AIzaSyDummyKey1234567890",
+            "requests": 1,
+            "tokens": 10,
+            "spec": "BI MAT KHONG DUOC TRA",
+            "code": "<html>secret</html>",
+            "api_key": "gsk_secret",
+        })
+
+        # 1. Thieu / sai token -> 403
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", "/events?since=0", headers={"Origin": "http://127.0.0.1:8501"})
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 403
+        assert resp.getheader("Access-Control-Allow-Origin") is None
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", "/events?since=0&token=wrong_token", headers={"Origin": "http://127.0.0.1:8501"})
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 403
+        assert resp.getheader("Access-Control-Allow-Origin") is None
+        conn.close()
+
+        # 2. Origin la -> 403 va khong co CORS header
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", f"/events?since=0&token={srv.token}", headers={"Origin": "https://evil.example.com"})
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 403
+        assert resp.getheader("Access-Control-Allow-Origin") is None
+        conn.close()
+
+        # 3. POST bi tu choi -> 405
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("POST", f"/events?since=0&token={srv.token}", body="{}", headers={"Origin": "http://127.0.0.1:8501"})
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 405
+        conn.close()
+
+        # 4. Origin hop le + token hop le -> 200, CORS khong phai '*', khong lo key/spec/code
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", f"/events?since=0&token={srv.token}", headers={"Origin": "http://127.0.0.1:8501"})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        assert resp.status == 200
+        assert resp.getheader("Access-Control-Allow-Origin") == "http://127.0.0.1:8501"
+        assert resp.getheader("Access-Control-Allow-Origin") != "*"
+        conn.close()
+
+        data = json.loads(body)
+        assert len(data["events"]) == 1
+        ev = data["events"][0]
+        assert "spec" not in ev and "code" not in ev and "api_key" not in ev
+        assert "gsk_" not in body and "AIza" not in body
+    finally:
+        srv.stop()
+
+    after_threads = {t.ident for t in threading.enumerate()}
+    assert after_threads == before_threads or not any(
+        t.name == "pixel-office-live" and t.is_alive() for t in threading.enumerate()
+    )
