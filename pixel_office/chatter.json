@@ -1,0 +1,126 @@
+{
+  "contexts": {
+    "startup": [
+      "Chào buổi sáng, pha cà phê thôi!",
+      "Hôm nay build web gì đây nhỉ?",
+      "Máy đã bật, sẵn sàng nhận việc!",
+      "Kiểm tra bàn phím, chuột ổn rồi.",
+      "Mong hôm nay ít bug nhất có thể.",
+      "Cà phê đen hay sữa đá đây?",
+      "Sẵn sàng chiến đấu với deadline!",
+      "Mở trình duyệt lên nào anh em!"
+    ],
+    "idle_general": [
+      "Uống ngụm nước cho tỉnh táo nào.",
+      "Deadline còn xa, cứ bình tĩnh.",
+      "Cà phê hôm nay thơm thật đấy!",
+      "Ai thấy cái bug nào trốn không?",
+      "Nhớ commit code gọn gàng nha.",
+      "Đổi tư thế đứng một chút cho khỏe.",
+      "Css căn giữa lúc nào cũng vui.",
+      "Chờ task mới từ sếp đây nè."
+    ],
+    "after_pass_r1": [
+      "PASS ngay vòng 1, quá đỉnh!",
+      "Chạy mượt luôn, khỏi sửa!",
+      "Làm ly cà phê ăn mừng thôi!",
+      "Code sạch thế này Tester nhàn tênh.",
+      "Tốn có {requests} request là xong!",
+      "Tuyệt vời, không một lỗi nhỏ.",
+      "Tốc độ bàn thờ luôn anh em ơi!",
+      "Chuẩn chỉ từ đầu tới cuối!"
+    ],
+    "after_fix_pass": [
+      "Sửa {fix_round} vòng cuối cùng cũng PASS!",
+      "Hú hồn, tưởng kẹt vòng lặp nữa.",
+      "Fix xong bug rồi, nhẹ cả người!",
+      "Cảm ơn Tester soi kỹ giúp nhé.",
+      "Mất {requests} request nhưng đáng!",
+      "Lần sau nhớ né lỗi DOM đó nha.",
+      "Đúng là hai người soi hơn một.",
+      "Xong xuôi, đi uống nước thôi!"
+    ],
+    "after_quota_error": [
+      "Hết quota rồi, nghỉ giải lao thôi!",
+      "API báo hết hạn mức mất rồi.",
+      "Đợi hồi quota hoặc đổi key nhé.",
+      "Máy tạm nghỉ vì chạm trần API.",
+      "Pha trà ngồi chờ quota hồi vậy.",
+      "Chạm giới hạn rồi, hẹn lát nữa!",
+      "Thử đổi provider trong .env xem.",
+      "Tạm dừng giữa chừng, tiếc ghê."
+    ],
+    "after_request_limit": [
+      "Chạm trần {requests} request rồi!",
+      "Dừng đúng lúc để tiết kiệm quota.",
+      "Quá số lượt gọi cho phép rồi nha.",
+      "Tạm dừng để tránh tốn thêm token.",
+      "Cần nới MAX_REQUESTS nếu muốn tiếp.",
+      "Ngừng tay đúng lúc, an toàn là trên hết.",
+      "Đã đạt giới hạn lượt gọi của phiên.",
+      "Nghỉ tay kiểm tra lại log chút nào."
+    ]
+  },
+  "pairs": {
+    "pm_designer": [
+      "Bảng màu này hợp chủ đề chưa?",
+      "Spec rõ rồi, chọn tông sáng nha.",
+      "Nhớ giữ tương phản chữ >= 4.5 nhé.",
+      "Design.css gọn nhẹ là đẹp nhất!",
+      "Bố cục thẻ nhìn thoáng hơn hẳn.",
+      "Khách thích kiểu tối giản hiện đại.",
+      "Chốt màu nhấn xong báo Dev liền.",
+      "Phông hệ thống tải siêu nhanh luôn."
+    ],
+    "pm_dev": [
+      "Nhớ bám sát ID trong hợp đồng nhé!",
+      "Đừng dùng link ảnh ngoài nha Dev.",
+      "Code xong nhớ giữ JS thật gọn.",
+      "Có thắc mắc spec cứ hỏi mình.",
+      "Đừng tạo thêm ID trùng trong vòng lặp.",
+      "Xong chưa để gửi sang Tester?",
+      "Ưu tiên chạy được thật trước đã!",
+      "Giữ đúng class động cho nút xóa."
+    ],
+    "pm_tester": [
+      "Nhớ chạy đủ kịch bản kiểm thử nhé.",
+      "Có lỗi gì cứ ghi rõ bước hỏng.",
+      "Tester soi kỹ giúp phần XSS nha!",
+      "Xem màn 320px có bị tràn ngang không.",
+      "PASS hay FAIL nhớ báo sớm nhé.",
+      "Cảm ơn bạn giữ chất lượng sản phẩm.",
+      "Kiểm tra xem nút có bấm được không.",
+      "Báo cáo rõ để Dev sửa một phát ăn!"
+    ],
+    "designer_dev": [
+      "Dùng biến --pico-* trong design.css nhé.",
+      "Đừng hardcode màu vào style.css nha.",
+      "Gắn đúng thứ tự file CSS chưa đó?",
+      "Nút mobile nhớ cao tối thiểu 44px.",
+      "Thẻ article nhìn cân đối lắm rồi!",
+      "Để mình chỉnh lại khoảng cách chữ.",
+      "Màu nhấn này lên nút bấm cực nổi.",
+      "Phối hợp nhịp nhàng quá bạn ơi!"
+    ],
+    "designer_tester": [
+      "Độ tương phản đạt chuẩn hết rồi nhé.",
+      "Kiểm tra giúp màn 375px với 1280px.",
+      "Không có ảnh ngoài nào đâu yên tâm.",
+      "Màu chữ trên nền tối đọc rõ chứ?",
+      "Có bị cuộn ngang ở đâu không bạn?",
+      "Nút xóa màu đỏ nhìn dễ phân biệt.",
+      "Chờ ảnh chụp màn hình từ Tester!",
+      "Giao diện sạch sẽ, không rối mắt."
+    ],
+    "dev_tester": [
+      "Mình dùng textContent rồi, an toàn!",
+      "Thử bấm xóa 2 lần xem còn 1 không?",
+      "Đã bỏ hết eval và innerHTML nhé.",
+      "Nếu FAIL nhớ chỉ đúng selector giúp.",
+      "Mới sửa xong, chạy test lại đi!",
+      "Không có lỗi console nào đâu ha?",
+      "Bug này trốn kỹ thật, giờ mới thấy.",
+      "Hai đứa mình sửa phát là PASS ngay!"
+    ]
+  }
+}
