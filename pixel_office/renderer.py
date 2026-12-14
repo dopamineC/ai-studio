@@ -332,6 +332,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       <span class="pill" id="hud-stage">STAGE: RẢNH</span>
       <span class="pill" id="hud-stats">REQ: 0 | TOK: 0</span>
       <span class="pill" id="hud-time">0.0s / 0.0s</span>
+      <span class="pill" id="hud-lag" style="display:none;color:#fde047;border-color:#ca8a04"></span>
       {fallback_badge_html}
     </div>
   </div>
@@ -367,6 +368,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   const hudTime = document.getElementById("hud-time");
   const hudStage = document.getElementById("hud-stage");
   const hudStats = document.getElementById("hud-stats");
+  const hudLag = document.getElementById("hud-lag");
   const statusLine = document.getElementById("status-line");
 
   const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -491,17 +493,17 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   }}
 
   function getFootbox(px, py) {{
-    // Hộp chân 10x6 px tại phần chân nhân vật
-    return [px + 3, py + 10, px + 13, py + 16];
+    // Hộp chân 10x4 px nằm gọn trong ô (cách biên X 3px, biên dưới 1px) để không kẹt ở ô đi được
+    return [px + 3, py + 11, px + 13, py + 15];
   }}
 
   function collidesFurniture(px, py) {{
     const [ax1, ay1, ax2, ay2] = getFootbox(px, py);
     for (const f of FURNITURE) {{
       const [bx, by, bw, bh] = f.footprint;
-      const p = f.pad || 0;
-      const fx1 = bx * TILE - p, fy1 = by * TILE - p;
-      const fx2 = (bx + bw) * TILE + p, fy2 = (by + bh) * TILE + p;
+      const p = Math.min(2, f.pad || 0);
+      const fx1 = bx * TILE - p, fy1 = by * TILE;
+      const fx2 = (bx + bw) * TILE + p, fy2 = (by + bh) * TILE + Math.min(2, p);
       if (ax1 < fx2 && ax2 > fx1 && ay1 < fy2 && ay2 > fy1) return f.id;
     }}
     return null;
@@ -594,7 +596,13 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     currentStage: "RẢNH",
     requests: 0,
     tokens: 0,
+    latestRequests: 0,
+    latestTokens: 0,
+    realRunEnded: false,
+    realFinalStatus: "",
     runActive: false,
+    presQueue: [],
+    activeCue: null,
     lastContext: "startup",
     lastFixRound: 0,
     lastRequests: 0,
@@ -615,12 +623,20 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     {{ target: [13, 12],dir: "right", status: "idle", bubble: "Ngắm cây xanh...", weight: 1 }},
   ];
 
+  function truncateWords(str, maxLen) {{
+    let s = String(str || "").trim();
+    if (s.length <= maxLen) return s;
+    let cut = s.slice(0, maxLen - 1);
+    const sp = cut.lastIndexOf(" ");
+    if (sp > 4) cut = cut.slice(0, sp);
+    return cut.replace(/[ ,.;:]+$/, "") + "…";
+  }}
+
   function fmtChatter(tpl) {{
     let s = String(tpl || "")
       .replace(/\\{{fix_round\\}}/g, String(state.lastFixRound || 0))
       .replace(/\\{{requests\\}}/g, String(state.lastRequests || 0));
-    if (s.length > 40) s = s.slice(0, 39) + "…";
-    return s;
+    return truncateWords(s, 40);
   }}
 
   function pickWeightedActivity(ag) {{
@@ -822,6 +838,10 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       snapTo(ag, target, nextStatus, endDir, bubble, carry);
       return;
     }}
+    if (ag.seatPhase === "unseating") {{
+      ag.afterUnseat = {{ kind: "walk", target, nextStatus, endDir, bubble, carry }};
+      return;
+    }}
     if (ag.seatPhase === "seated" || ag.seatPhase === "sliding") {{
       const oldSeat = SEATS[ag.seatId];
       ag.seatPhase = "unseating";
@@ -853,6 +873,10 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       ag.dir = seat.dir;
       ag.bubble = bubble || "";
       ag.carry = carry || null;
+      return;
+    }}
+    if (ag.seatPhase === "unseating") {{
+      ag.afterUnseat = {{ kind: "seat", seatId, nextStatus, bubble, carry }};
       return;
     }}
     if (ag.seatPhase === "seated" || ag.seatPhase === "sliding") {{
@@ -1088,6 +1112,11 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
           liveIdx = 0;
           DATA.events = [];
           state.simTime = 0;
+          state.presQueue = [];
+          state.activeCue = null;
+          state.realRunEnded = false;
+          state.latestRequests = 0;
+          state.latestTokens = 0;
           if (res.mode) setModeBadge(res.mode);
           if (res.project_name && hudProj) hudProj.textContent = res.project_name;
           if (res.theme && DATA.themeMap && DATA.themeMap[res.theme]) {{
@@ -1099,13 +1128,247 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         if (Array.isArray(res.events) && res.events.length > 0) {{
           for (const ev of res.events) {{
             DATA.events.push(ev);
-            applyEvent(ev, false);
+            enqueueLiveEvent(ev);
             liveIdx++;
           }}
           state.evIndex = DATA.events.length;
         }}
       }}).catch(() => {{}}).finally(() => {{ pollInFlight = false; }});
     }}, 350);
+  }}
+
+  function cueDurationEst(ev) {{
+    if (!ev) return 0;
+    if (ev.type === "stage_start" || ev.type === "fix_round") return 4.5;
+    if (ev.type === "stage_end" && (ev.stage === "designer" || ev.stage === "dev" || ev.stage === "pm")) return 3.0;
+    if (ev.type === "tester_fail") return 4.5;
+    if (ev.type === "tester_pass" || ev.type === "run_end") return 3.5;
+    return 0.5;
+  }}
+
+  function estQueueSeconds() {{
+    let tot = state.activeCue ? Math.max(0, (state.activeCue.minSec || 1.5) - (state.activeCue.elapsed || 0)) : 0;
+    for (const ev of state.presQueue) tot += cueDurationEst(ev);
+    return tot;
+  }}
+
+  function enqueueLiveEvent(ev) {{
+    // Cập nhật ngay REQ/TOK theo sự kiện thật mới nhất
+    state.latestRequests = Number(ev.requests || state.latestRequests || 0);
+    state.latestTokens = Number(ev.tokens || state.latestTokens || 0);
+    hudStats.textContent = `REQ: ${{state.latestRequests}} | TOK: ${{state.latestTokens}}`;
+    if (ev.type === "run_end") {{
+      state.realRunEnded = true;
+      state.realFinalStatus = String(ev.final_status || "PASS").trim();
+    }} else if (ev.type === "run_start") {{
+      state.realRunEnded = false;
+      state.realFinalStatus = "";
+      state.runActive = true;
+      state.celebrateUntil = 0;
+    }}
+    state.presQueue.push(ev);
+  }}
+
+  function _startCue(ev) {{
+    const stageLbl = ev.stage === "all" && ev.type === "run_start" ? "BẮT ĐẦU" : ev.stage.toUpperCase();
+    state.currentStage = stageLbl;
+    hudStage.textContent = `STAGE: ${{stageLbl}}`;
+    statusLine.textContent = `[${{stageLbl}}] ${{ev.message}}`;
+    if (ev.theme && DATA.themeMap && DATA.themeMap[ev.theme]) {{
+      const hex = DATA.themeMap[ev.theme];
+      const sw = document.querySelector(".swatch");
+      if (sw) sw.style.background = hex;
+      btnPlay.style.background = hex;
+      btnPlay.style.borderColor = hex;
+    }}
+
+    const order = ["pm", "designer", "dev", "tester"];
+    if (ev.type === "run_start") {{
+      state.runActive = true;
+      state.celebrateUntil = 0;
+      for (const id of order) {{
+        const ag = state.agents[id];
+        if (ag.convoId) cancelConvo(ag.convoId, id);
+        ag.busy = false;
+        ag.afterReturn = null;
+      }}
+      return {{ kind: "instant", ev, phase: "done", minSec: 0.1, elapsed: 0 }};
+    }}
+    if (ev.type === "stage_start" || ev.type === "fix_round") {{
+      const stageKey = ev.type === "fix_round" ? "dev" : ev.stage;
+      const ag = state.agents[stageKey];
+      if (ag) {{
+        if (ag.convoId) cancelConvo(ag.convoId, ag.id);
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveToSeat(ag, AGENTS[stageKey].deskSeat, "working", ev.message, null);
+      }}
+      return {{ kind: "stage_work", agentId: stageKey, ev, phase: "go_desk", minSec: 2.5, elapsed: 0 }};
+    }}
+    if (ev.type === "stage_end") {{
+      const ag = state.agents[ev.stage];
+      if (ev.stage === "pm" && ag) {{
+        ag.busy = false;
+        moveToSeat(ag, AGENTS.pm.deskSeat, "done", "Đã gửi spec qua máy!", null);
+        return {{ kind: "pm_send", agentId: "pm", ev, phase: "hold", minSec: 1.5, elapsed: 0 }};
+      }}
+      if ((ev.stage === "designer" || ev.stage === "dev") && ag) {{
+        const toId = ev.stage === "designer" ? "dev" : "tester";
+        const toAg = state.agents[toId];
+        const fromTile = ev.stage === "designer" ? [4, 10] : [9, 10];
+        const toTile = ev.stage === "designer" ? [5, 10] : [10, 10];
+        const msgFrom = ev.stage === "designer" ? "Bàn giao design.css" : "Bàn giao mã nguồn";
+        const msgTo = ev.stage === "designer" ? "Nhận design.css" : "Nhận mã nguồn";
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveTo(ag, fromTile, "waiting", "right", msgFrom, "paper");
+        if (toAg) {{
+          toAg.busy = true;
+          toAg.afterReturn = null;
+          moveTo(toAg, toTile, "waiting", "left", msgTo, null);
+        }}
+        return {{
+          kind: "handoff",
+          fromId: ev.stage,
+          toId,
+          afterSeat: AGENTS[ev.stage].loungeSeat,
+          ev,
+          phase: "walk",
+          minSec: 1.5,
+          elapsed: 0,
+        }};
+      }}
+      if (ag) {{
+        ag.busy = false;
+        ag.status = "done";
+        ag.bubble = "Xong!";
+      }}
+      return {{ kind: "brief", ev, phase: "hold", minSec: 0.4, elapsed: 0 }};
+    }}
+    if (ev.type === "tester_fail") {{
+      const tester = state.agents.tester;
+      const dev = state.agents.dev;
+      tester.busy = true;
+      dev.busy = true;
+      tester.afterReturn = null;
+      dev.afterReturn = null;
+      moveTo(tester, [8, 10], "error", "left", ev.message, "error");
+      moveToSeat(dev, AGENTS.dev.deskSeat, "waiting", "Nhận lỗi...", null);
+      return {{ kind: "tester_fail", ev, phase: "walk", minSec: 3.0, elapsed: 0 }};
+    }}
+    if (ev.type === "tester_pass") {{
+      for (const id of order) {{
+        const ag = state.agents[id];
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveToSeat(ag, AGENTS[id].loungeSeat, "done", "PASS!", null);
+      }}
+      return {{ kind: "group_seat", isOk: true, ev, phase: "walk", minSec: 2.5, elapsed: 0 }};
+    }}
+    if (ev.type === "run_end") {{
+      const fs = String(ev.final_status || "PASS").trim();
+      const isOk = fs.toUpperCase().indexOf("PASS") === 0;
+      for (const id of order) {{
+        const ag = state.agents[id];
+        if (ag.convoId) cancelConvo(ag.convoId, id);
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveToSeat(ag, AGENTS[id].loungeSeat, isOk ? "done" : "error", isOk ? "Hoàn tất!" : (fs || "Dừng vì lỗi!"), isOk ? null : "error");
+      }}
+      return {{ kind: "run_end", isOk, fs, ev, phase: "walk", minSec: 2.5, elapsed: 0 }};
+    }}
+    return {{ kind: "instant", ev, phase: "done", minSec: 0.1, elapsed: 0 }};
+  }}
+
+  function stepPresentation(dt, mult) {{
+    if (!state.activeCue && state.presQueue.length > 0) {{
+      state.activeCue = _startCue(state.presQueue.shift());
+    }}
+    const cue = state.activeCue;
+    if (!cue) return;
+    const minTarget = mult > 1.2 ? Math.max(0.6, cue.minSec * 0.5) : cue.minSec;
+    const isArrived = (ag) => !ag || (ag.path.length === 0 && (ag.seatPhase === "none" || ag.seatPhase === "seated"));
+
+    if (cue.kind === "instant") {{
+      state.activeCue = null;
+      return;
+    }}
+    if (cue.kind === "stage_work") {{
+      const ag = state.agents[cue.agentId];
+      if (cue.phase === "go_desk") {{
+        if (ag && ag.seatPhase === "seated") cue.phase = "working";
+      }} else {{
+        cue.elapsed += dt * mult;
+        if (cue.elapsed >= minTarget) state.activeCue = null;
+      }}
+      return;
+    }}
+    if (cue.kind === "pm_send" || cue.kind === "brief") {{
+      cue.elapsed += dt * mult;
+      if (cue.elapsed >= minTarget) state.activeCue = null;
+      return;
+    }}
+    if (cue.kind === "handoff") {{
+      const fromAg = state.agents[cue.fromId];
+      const toAg = state.agents[cue.toId];
+      if (cue.phase === "walk") {{
+        cue.walkElapsed = (cue.walkElapsed || 0) + dt * mult;
+        if ((isArrived(fromAg) && isArrived(toAg)) || cue.walkElapsed > 8.0) cue.phase = "hold";
+      }} else {{
+        cue.elapsed += dt * mult;
+        if (cue.elapsed >= minTarget) {{
+          if (fromAg) {{
+            fromAg.busy = false;
+            moveToSeat(fromAg, cue.afterSeat, "done", "Xong!", null);
+          }}
+          state.activeCue = null;
+        }}
+      }}
+      return;
+    }}
+    if (cue.kind === "tester_fail") {{
+      const tester = state.agents.tester;
+      const dev = state.agents.dev;
+      if (cue.phase === "walk") {{
+        cue.walkElapsed = (cue.walkElapsed || 0) + dt * mult;
+        if ((isArrived(tester) && dev && dev.seatPhase === "seated") || cue.walkElapsed > 8.0) cue.phase = "hold";
+      }} else {{
+        cue.elapsed += dt * mult;
+        if (cue.elapsed >= minTarget) {{
+          if (tester) moveToSeat(tester, AGENTS.tester.deskSeat, "waiting", "Chờ Dev sửa...", null);
+          state.activeCue = null;
+        }}
+      }}
+      return;
+    }}
+    if (cue.kind === "group_seat" || cue.kind === "run_end") {{
+      const allSeated = Object.values(state.agents).every(a => a.seatPhase === "seated");
+      if (cue.phase === "walk") {{
+        cue.walkElapsed = (cue.walkElapsed || 0) + dt * mult;
+        if (allSeated || cue.walkElapsed > 9.0) cue.phase = "hold";
+      }} else {{
+        cue.elapsed += dt * mult;
+        if (cue.elapsed >= minTarget) {{
+          if (cue.kind === "run_end") {{
+            state.runActive = false;
+            state.lastFixRound = Number(cue.ev.fix_round || 0);
+            state.lastRequests = Number(cue.ev.requests || state.latestRequests || 0);
+            if (cue.isOk) {{
+              state.lastContext = state.lastFixRound > 0 ? "after_fix_pass" : "after_pass_r1";
+            }} else if (cue.fs.indexOf("giới hạn") !== -1) {{
+              state.lastContext = "after_request_limit";
+            }} else {{
+              state.lastContext = "after_quota_error";
+            }}
+            state.lastSummary = `Lượt gần nhất: ${{cue.fs}} · ${{state.lastRequests}} request · ${{state.simTime.toFixed(1)}}s`;
+            statusLine.textContent = state.lastSummary;
+            hudStage.textContent = "STAGE: RẢNH";
+            state.celebrateUntil = state.ambientTime + 1.0 * ambientScale;
+          }}
+          state.activeCue = null;
+        }}
+      }}
+    }}
   }}
 
   btnPlay.addEventListener("click", () => {{
@@ -1144,7 +1407,19 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     if (state.runActive || (currentMode === "demo" || currentMode === "replay")) {{
       state.simTime += dt * speed;
     }}
-    if (!DATA.liveMode && (currentMode === "demo" || currentMode === "replay") && DATA.events.length > 0) {{
+    const lagSec = DATA.liveMode ? Math.round(estQueueSeconds()) : 0;
+    const presMult = lagSec > 25 ? 1.8 : 1.0;
+    if (hudLag) {{
+      if (DATA.liveMode && (state.presQueue.length > 0 || (state.activeCue && state.realRunEnded)) && lagSec > 1) {{
+        hudLag.textContent = `đang chiếu lại sự kiện (trễ ~${{lagSec}}s)`;
+        hudLag.style.display = "inline-flex";
+      }} else {{
+        hudLag.style.display = "none";
+      }}
+    }}
+    if (DATA.liveMode) {{
+      stepPresentation(dt * speed, presMult);
+    }} else if ((currentMode === "demo" || currentMode === "replay") && DATA.events.length > 0) {{
       while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
         applyEvent(DATA.events[state.evIndex]);
         state.evIndex++;
@@ -1202,7 +1477,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       }}
     }}
 
-    const movePx = 56 * dt * speed;
+    const movePx = 56 * dt * speed * (DATA.liveMode && estQueueSeconds() > 25 ? 1.8 : 1.0);
     for (const ag of Object.values(state.agents)) {{
       if (ag.seatPhase === "unseating" && ag.slideFrom && ag.slideTo) {{
         ag.slideT += dt * speed / 0.22;
@@ -1306,15 +1581,18 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
           const candX = ag.px + (dx / dist) * movePx;
           const candY = ag.py + (dy / dist) * movePx;
           const hitOther = collidesOtherAgent(ag, candX, candY);
-          if (!collidesFurniture(candX, candY) && !hitOther) {{
+          const allowPass = !hitOther || (ag.id < hitOther) || ag.stuckTime > 1.5;
+          if (!collidesFurniture(candX, candY) && allowPass) {{
             ag.px = candX;
             ag.py = candY;
           }} else if (hitOther) {{
             ag.stuckTime += dt;
-            if (ag.stuckTime > 0.6 && !ag.busy) {{
+            if (ag.stuckTime > 0.35) {{
               const dest = ag.path[ag.path.length - 1];
-              if (dest) ag.path = bfsPath(ag.gx, ag.gy, dest[0], dest[1], ag.id, true);
-              ag.stuckTime = 0;
+              if (dest) {{
+                const newP = bfsPath(ag.gx, ag.gy, dest[0], dest[1], ag.id, true);
+                if (newP.length > 0) ag.path = newP;
+              }}
             }}
           }} else {{
             // Nudge nhẹ về tâm ô hiện tại nếu sát mép vật cản
@@ -1913,14 +2191,41 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       }}
 
       if (bText) {{
+        bText = truncateWords(bText, 38);
         ref.bubble.className = bCls;
         ref.bubble.textContent = bText;
         ref.bubble.style.display = "block";
-        ref.bubble.style.left = Math.max(98, Math.min(rectW - 98, Math.round(cx))) + "px";
-        ref.bubble.style.top = Math.max(36, Math.round(topY)) + "px";
+        const bw = Math.max(60, ref.bubble.offsetWidth || 120);
+        const bh = Math.max(20, ref.bubble.offsetHeight || 24);
+        const clampedX = Math.max(bw / 2 + 4, Math.min(rectW - bw / 2 - 4, Math.round(cx)));
+        const clampedY = Math.max(bh + 6, Math.min(rectH - 12, Math.round(topY)));
+        ref.bubble.style.left = clampedX + "px";
+        ref.bubble.style.top = clampedY + "px";
       }} else {{
         ref.bubble.style.display = "none";
       }}
+    }}
+
+    // Chống chồng bong bóng: đẩy lệch theo trục Y nếu 2 hộp bao giao nhau
+    const vis = Object.values(domRefs).filter(r => r.bubble.style.display !== "none");
+    vis.sort((a, b) => parseFloat(a.bubble.style.top) - parseFloat(b.bubble.style.top));
+    const placed = [];
+    for (const r of vis) {{
+      const bw = Math.max(60, r.bubble.offsetWidth || 120);
+      const bh = Math.max(20, r.bubble.offsetHeight || 24);
+      const cx = parseFloat(r.bubble.style.left) || 0;
+      let cy = parseFloat(r.bubble.style.top) || 30;
+      for (const p of placed) {{
+        const overlapX = Math.abs(cx - p.cx) < (bw + p.bw) * 0.5 + 4;
+        const overlapY = Math.abs(cy - p.cy) < (bh + p.bh) * 0.5 + 4;
+        if (overlapX && overlapY) {{
+          const upY = p.cy - (bh + p.bh) * 0.5 - 6;
+          const downY = p.cy + (bh + p.bh) * 0.5 + 6;
+          cy = upY >= bh + 6 ? upY : Math.min(rectH - 12, downY);
+        }}
+      }}
+      r.bubble.style.top = Math.round(cy) + "px";
+      placed.push({{ cx, cy, bw, bh }});
     }}
   }}
 

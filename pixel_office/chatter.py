@@ -33,11 +33,14 @@ REQUIRED_PAIRS = (
 
 
 def format_chatter_line(template: str, *, fix_round: int = 0, requests: int = 0) -> str:
-    """Điền các chỗ trống an toàn ({fix_round}, {requests}) và cắt gọn <= 40 ký tự."""
-    text = str(template or "")
+    """Điền các chỗ trống an toàn ({fix_round}, {requests}) và cắt theo ranh giới từ <= 40 ký tự."""
+    text = str(template or "").strip()
     text = text.replace("{fix_round}", str(int(fix_round))).replace("{requests}", str(int(requests)))
     if len(text) > MAX_CHATTER_LEN:
-        text = text[: MAX_CHATTER_LEN - 1].rstrip() + "…"
+        cut = text[: MAX_CHATTER_LEN - 1]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        text = cut.rstrip(" ,.;:") + "…"
     return text
 
 
