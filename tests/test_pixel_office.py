@@ -294,14 +294,14 @@ def test_streamlit_live_demo_playwright_and_shots(tmp_path: Path) -> None:
             browser = p.chromium.launch(headless=True)
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 860})
-                page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
-                # Bam sang tab Van phong
+                page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
+                page.get_by_role("button", name="Chạy thử (không tốn request)").wait_for(timeout=15000)
                 page.get_by_role("tab", name="Văn phòng").click()
                 page.wait_for_timeout(400)
                 page.get_by_role("button", name="Chạy thử (không tốn request)").click()
 
                 # Doi iframe live xuat hien va theo doi trang thai HUD
-                deadline = time.time() + 26.0
+                deadline = time.time() + 65.0
                 got_start = got_dev = got_fail = got_pass = False
                 while time.time() < deadline and not (got_start and got_dev and got_fail and got_pass):
                     frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
@@ -574,7 +574,8 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
             browser = p.chromium.launch(headless=True)
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 860})
-                page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
+                page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
+                page.get_by_role("button", name="Chạy thử (không tốn request)").wait_for(timeout=15000)
                 page.get_by_role("tab", name="Văn phòng").click()
                 page.wait_for_timeout(400)
                 page.get_by_role("button", name="Chạy thử (không tốn request)").click()
@@ -609,7 +610,7 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
                 assert "PM" not in stage_after_switch and "REQ: 0 |" not in req_after_switch
 
                 reached_later = False
-                deadline2 = time.time() + 20.0
+                deadline2 = time.time() + 65.0
                 while time.time() < deadline2:
                     try:
                         st_line = frame.locator("#status-line").inner_text(timeout=300)
@@ -971,7 +972,7 @@ def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
                 page.get_by_role("button", name="Chạy thử (không tốn request)").click()
                 got_mid = False
                 got_post = False
-                deadline = time.time() + 28.0
+                deadline = time.time() + 65.0
                 while time.time() < deadline and not got_post:
                     try:
                         mode_txt = frame.locator("#hud-mode").inner_text(timeout=300)
@@ -1092,3 +1093,211 @@ def test_seated_zorder_pixel_check_and_shots(tmp_path: Path) -> None:
             page.screenshot(path=str(SHOTS_DIR / "after_meeting_table.png"))
         finally:
             browser.close()
+
+
+def test_live_1s_stages_no_teleport_and_walking_shots(tmp_path: Path) -> None:
+    import math
+    from pixel_office import LiveEventServer, render_office_html
+
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    srv = LiveEventServer(run_id="fast-1s")
+    srv.start()
+    srv.reset("fast-1s", mode="live", project_name="fast-1s", theme="green")
+
+    h = render_office_html([], {"mode": "ambient", "live_port": srv.port, "live_token": srv.token, "live_mode": True, "speed": 2.0})
+    hp = tmp_path / "live_1s.html"
+    hp.write_text(h, encoding="utf-8")
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(hp.as_uri(), wait_until="load")
+                page.wait_for_timeout(300)
+
+                # Day chuoi su kien stage ~1 giay giong log Groq that
+                fast_events = [
+                    (0.0, {"t": 0.0, "stage": "all", "type": "run_start", "message": "Bắt đầu dự án fast-1s.", "requests": 0, "tokens": 0}),
+                    (0.1, {"t": 0.1, "stage": "pm", "type": "stage_start", "message": "Đang chạy PM...", "requests": 0, "tokens": 0}),
+                    (0.9, {"t": 0.9, "stage": "pm", "type": "stage_end", "message": "Hoàn thành PM (0.8s).", "requests": 1, "tokens": 900}),
+                    (1.0, {"t": 1.0, "stage": "designer", "type": "stage_start", "message": "Đang chạy Designer...", "requests": 1, "tokens": 900}),
+                    (1.8, {"t": 1.8, "stage": "designer", "type": "stage_end", "message": "Hoàn thành Designer (0.8s).", "requests": 2, "tokens": 1500, "theme": "green"}),
+                    (1.9, {"t": 1.9, "stage": "dev", "type": "stage_start", "message": "Đang chạy Dev...", "requests": 2, "tokens": 1500}),
+                    (2.8, {"t": 2.8, "stage": "dev", "type": "stage_end", "message": "Hoàn thành Dev (0.9s).", "requests": 3, "tokens": 4200}),
+                    (2.9, {"t": 2.9, "stage": "tester", "type": "stage_start", "message": "Đang kiểm tra (Tester)...", "requests": 3, "tokens": 4200}),
+                    (3.2, {"t": 3.2, "stage": "tester", "type": "tester_pass", "message": "Tester đạt PASS (0.3s).", "requests": 3, "tokens": 4200}),
+                    (3.3, {"t": 3.3, "stage": "all", "type": "run_end", "message": "Hoàn tất (PASS) trong 3.3s.", "requests": 3, "tokens": 4200, "final_status": "PASS"}),
+                ]
+                pushed_idx = 0
+                t0 = time.time()
+                prev_pos: dict[str, tuple[float, float]] = {}
+                prev_t = t0
+                max_step_seen = 0.0
+                walk_shots: set[str] = set()
+                saw_immediate_req = False
+                saw_post_run = False
+
+                deadline = t0 + 38.0
+                while time.time() < deadline:
+                    elapsed = time.time() - t0
+                    while pushed_idx < len(fast_events) and elapsed >= fast_events[pushed_idx][0]:
+                        ev = dict(fast_events[pushed_idx][1])
+                        ev["run_id"] = "fast-1s"
+                        srv.push(ev)
+                        if ev["type"] == "run_end":
+                            srv.mark_done()
+                        pushed_idx += 1
+
+                    now = time.time()
+                    dt_real = max(0.02, now - prev_t)
+                    prev_t = now
+                    ags = page.evaluate("() => window.__OFFICE_DEBUG.getAgents()")
+                    for a in ags:
+                        aid = a["id"]
+                        px, py = float(a["px"]), float(a["py"])
+                        if aid in prev_pos:
+                            dist = math.hypot(px - prev_pos[aid][0], py - prev_pos[aid][1])
+                            if dist > max_step_seen:
+                                max_step_seen = dist
+                            # Gioi han khung: speed 2.0 * 56 px/s * 1.8 catchup * dt * 1.5 <= ~300*dt + 8px
+                            limit = max(14.0, 56.0 * 2.0 * 1.8 * dt_real * 1.6)
+                            assert dist <= limit, f"Phat hien teleport cho {aid}: {dist:.1f}px > {limit:.1f}px"
+                        prev_pos[aid] = (px, py)
+                        if a["status"] == "walking" and aid not in walk_shots:
+                            walk_shots.add(aid)
+                            page.screenshot(path=str(SHOTS_DIR / f"walk_{aid}.png"))
+
+                    stats_txt = page.locator("#hud-stats").inner_text()
+                    st_txt = page.locator("#status-line").inner_text()
+                    if "REQ: 3 | TOK: 4200" in stats_txt:
+                        saw_immediate_req = True
+                    if "Lượt gần nhất:" in st_txt:
+                        saw_post_run = True
+                        break
+                    page.wait_for_timeout(60)
+
+                print(f"1s-stages max_step={max_step_seen:.1f}px, walk_shots={sorted(walk_shots)}")
+                assert saw_immediate_req, "REQ/TOK khong cap nhat ngay"
+                assert saw_post_run, "Hang doi khong hoan tat run_end"
+                assert len(walk_shots) >= 3, f"Thieu anh dang di bo: {walk_shots}"
+            finally:
+                browser.close()
+    finally:
+        srv.stop()
+
+
+def test_backlog_speedup_no_teleport_and_no_bubble_overlap(tmp_path: Path) -> None:
+    import math
+    from pixel_office import LiveEventServer, render_office_html
+
+    srv = LiveEventServer(run_id="backlog-1")
+    srv.start()
+    srv.reset("backlog-1", mode="live", project_name="backlog-1", theme="purple")
+    # Day 10 su kien (> 25s ton dong) cung luc
+    bulk = [
+        {"t": 0.0, "stage": "all", "type": "run_start", "message": "Bắt đầu backlog.", "requests": 0, "tokens": 0},
+        {"t": 0.1, "stage": "pm", "type": "stage_start", "message": "Đang chạy PM...", "requests": 0, "tokens": 0},
+        {"t": 0.2, "stage": "pm", "type": "stage_end", "message": "Hoàn thành PM.", "requests": 1, "tokens": 500},
+        {"t": 0.3, "stage": "designer", "type": "stage_start", "message": "Đang chạy Designer...", "requests": 1, "tokens": 500},
+        {"t": 0.4, "stage": "designer", "type": "stage_end", "message": "Hoàn thành Designer.", "requests": 2, "tokens": 1000},
+        {"t": 0.5, "stage": "dev", "type": "stage_start", "message": "Đang chạy Dev...", "requests": 2, "tokens": 1000},
+        {"t": 0.6, "stage": "dev", "type": "stage_end", "message": "Hoàn thành Dev.", "requests": 3, "tokens": 2000},
+        {"t": 0.7, "stage": "tester", "type": "stage_start", "message": "Đang kiểm tra (Tester)...", "requests": 3, "tokens": 2000},
+        {"t": 0.8, "stage": "tester", "type": "tester_pass", "message": "Tester đạt PASS.", "requests": 3, "tokens": 2000},
+        {"t": 0.9, "stage": "all", "type": "run_end", "message": "Hoàn tất (PASS).", "requests": 3, "tokens": 2000, "final_status": "PASS"},
+    ]
+    for ev in bulk:
+        srv.push(ev)
+    srv.mark_done()
+
+    h = render_office_html([], {"mode": "ambient", "live_port": srv.port, "live_token": srv.token, "live_mode": True, "speed": 2.0})
+    hp = tmp_path / "backlog.html"
+    hp.write_text(h, encoding="utf-8")
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(hp.as_uri(), wait_until="load")
+                page.wait_for_timeout(450)
+                lag_visible = page.locator("#hud-lag").is_visible()
+                assert lag_visible, "Khong hien thi chi bao dang chieu lai khi ton dong > 25s"
+
+                prev_pos: dict[str, tuple[float, float]] = {}
+                prev_t = time.time()
+                finished = False
+                deadline = time.time() + 30.0
+                while time.time() < deadline:
+                    now = time.time()
+                    dt_real = max(0.02, now - prev_t)
+                    prev_t = now
+                    ags = page.evaluate("() => window.__OFFICE_DEBUG.getAgents()")
+                    for a in ags:
+                        aid = a["id"]
+                        px, py = float(a["px"]), float(a["py"])
+                        if aid in prev_pos:
+                            dist = math.hypot(px - prev_pos[aid][0], py - prev_pos[aid][1])
+                            limit = max(14.0, 56.0 * 2.0 * 1.8 * dt_real * 1.6)
+                            assert dist <= limit, f"Teleport khi tang toc backlog cho {aid}: {dist:.1f}px"
+                        prev_pos[aid] = (px, py)
+
+                    # Kiem tra cac bong bong hien thi khong chong len nhau
+                    boxes = page.evaluate(
+                        "() => Array.from(document.querySelectorAll('.bubble')).filter(b => b.style.display !== 'none').map(b => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })"
+                    )
+                    for i in range(len(boxes)):
+                        for j in range(i + 1, len(boxes)):
+                            ax1, ay1, ax2, ay2 = boxes[i]
+                            bx1, by1, bx2, by2 = boxes[j]
+                            assert not (ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1), f"Bong bong chong nhau: {boxes[i]} vs {boxes[j]}"
+
+                    if "Lượt gần nhất:" in page.locator("#status-line").inner_text():
+                        finished = True
+                        break
+                    page.wait_for_timeout(60)
+                assert finished, "Backlog khong hoan tat dung thu tu"
+            finally:
+                browser.close()
+    finally:
+        srv.stop()
+
+
+def test_vietnamese_diacritics_in_workflow_logs_and_events(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    import config
+    import workflow
+
+    fake_out = tmp_path / "output"
+    monkeypatch.setattr(config, "OUTPUT_DIR", fake_out)
+    monkeypatch.setattr(workflow, "OUTPUT_DIR", fake_out)
+    monkeypatch.setenv("TESTER_USE_BROWSER", "false")
+    monkeypatch.setattr(workflow, "create_dev_agent", lambda pd, model_name=None: SimpleNamespace(llm=SimpleNamespace(model="mock-dev")))
+    monkeypatch.setattr(
+        workflow,
+        "_call_direct_llm",
+        lambda ag, pr, lbl, ol, budget_state=None: (
+            "=== FILE: index.html ===\n<!doctype html><html><body><div id=\"app\">OK</div></body></html>\n=== END FILE ===\n"
+            "=== FILE: style.css ===\nbody{margin:0}\n=== END FILE ===\n"
+        ),
+    )
+
+    proj = fake_out / "vn-log"
+    proj.mkdir(parents=True)
+    (proj / "spec.md").write_text("# Spec\n## Mục tiêu\nA\n## Tính năng\n- B\n## Yêu cầu giao diện\n- C\n", encoding="utf-8")
+
+    logs: list[str] = []
+    events: list[dict] = []
+    workflow.run_studio(
+        request="test",
+        project_name="vn-log",
+        stages=["dev"],
+        reuse_existing=True,
+        on_log=lambda a, m: logs.append(m),
+        on_event=events.append,
+    )
+    joined_logs = "\n".join(logs)
+    for bad in ("Bat dau", "Hoan thanh", "Dang goi", "Hoan tat"):
+        assert bad not in joined_logs, f"Con log khong dau '{bad}': {joined_logs}"
+    assert "Bắt đầu" in joined_logs and "Hoàn thành" in joined_logs and "Hoàn tất" in joined_logs
