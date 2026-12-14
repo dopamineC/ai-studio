@@ -947,7 +947,7 @@ def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
                 page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
                 frame = None
                 for _ in range(30):
-                    if page.get_by_text("Giao việc").is_visible():
+                    if page.get_by_text("Giao việc", exact=True).is_visible():
                         frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-mode").count() > 0), None)
                         if frame is not None:
                             break
@@ -955,7 +955,7 @@ def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
 
                 # Tab dau tien la Van phong + Giao viec + che do SONG TU NHIEN
                 assert page.get_by_role("tab", name="Văn phòng").get_attribute("aria-selected") == "true"
-                assert page.get_by_text("Giao việc").is_visible()
+                assert page.get_by_text("Giao việc", exact=True).is_visible()
                 assert frame is not None
                 assert "SỐNG TỰ NHIÊN" in frame.locator("#hud-mode").inner_text()
 
