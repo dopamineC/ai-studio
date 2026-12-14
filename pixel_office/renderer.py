@@ -834,10 +834,6 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
 
   function moveTo(ag, target, nextStatus, endDir, bubble, carry) {{
     if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
-    if (reduceMotion) {{
-      snapTo(ag, target, nextStatus, endDir, bubble, carry);
-      return;
-    }}
     if (ag.seatPhase === "unseating") {{
       ag.afterUnseat = {{ kind: "walk", target, nextStatus, endDir, bubble, carry }};
       return;
@@ -864,10 +860,6 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
     const seat = SEATS[seatId];
     if (!seat) return;
-    if (reduceMotion) {{
-      snapToSeat(ag, seatId, nextStatus, bubble, carry);
-      return;
-    }}
     if (ag.seatId === seatId && ag.seatPhase === "seated") {{
       ag.status = nextStatus;
       ag.dir = seat.dir;
