@@ -533,3 +533,122 @@ def test_single_stage_rerun_emits_only_selected_stage_events(tmp_path: Path, mon
         ("stage_end", "dev"),
         ("run_end", "all"),
     ]
+
+
+def test_tab_switch_and_f5_reload_mid_run() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(BASE_DIR / "app.py"),
+            "--server.headless",
+            "true",
+            "--server.port",
+            str(port),
+            "--browser.gatherUsageStats",
+            "false",
+        ],
+        cwd=str(BASE_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        ready = False
+        for _ in range(40):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.35)
+        assert ready, "Streamlit khong khoi dong kip"
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
+                page.get_by_role("tab", name="Văn phòng").click()
+                page.wait_for_timeout(400)
+                page.get_by_role("button", name="Chạy thử (không tốn request)").click()
+
+                # Doi den luc qua PM (DESIGNER hoac DEV)
+                stage_before_switch = ""
+                deadline = time.time() + 15.0
+                while time.time() < deadline:
+                    frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
+                    if frame is not None:
+                        try:
+                            hud_st = frame.locator("#hud-stage").inner_text(timeout=300)
+                            if "DESIGNER" in hud_st or "DEV" in hud_st:
+                                stage_before_switch = hud_st
+                                break
+                        except Exception:
+                            pass
+                    page.wait_for_timeout(200)
+                assert stage_before_switch, "Khong dat moc DESIGNER/DEV truoc khi chuyen tab"
+
+                # Doi tab sang "Xay dung san pham" roi quay lai "Van phong"
+                page.get_by_role("tab", name="Xây dựng sản phẩm").click()
+                page.wait_for_timeout(900)
+                page.get_by_role("tab", name="Văn phòng").click()
+                page.wait_for_timeout(400)
+
+                frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
+                assert frame is not None
+                stage_after_switch = frame.locator("#hud-stage").inner_text(timeout=1000)
+                req_after_switch = frame.locator("#hud-stats").inner_text(timeout=1000)
+                # Khong bi reset ve PM hay REQ: 0, va tiep tuc chay toi TESTER/PASS
+                assert "PM" not in stage_after_switch and "REQ: 0 |" not in req_after_switch
+
+                reached_later = False
+                deadline2 = time.time() + 20.0
+                while time.time() < deadline2:
+                    try:
+                        st_line = frame.locator("#status-line").inner_text(timeout=300)
+                        hud_now = frame.locator("#hud-stage").inner_text(timeout=300)
+                        if "TESTER" in hud_now or "Hoàn tất" in st_line or "PASS" in st_line:
+                            reached_later = True
+                            break
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(250)
+                assert reached_later, "Van phong bi dung yen sau khi chuyen tab"
+
+                # Test F5 reload giua luot chay de ghi nhan hanh vi hien tai
+                page.get_by_role("button", name="Chạy thử (không tốn request)").click()
+                deadline3 = time.time() + 12.0
+                while time.time() < deadline3:
+                    f2 = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
+                    if f2 is not None:
+                        try:
+                            if "DEV" in f2.locator("#hud-stage").inner_text(timeout=300):
+                                break
+                        except Exception:
+                            pass
+                    page.wait_for_timeout(200)
+
+                page.reload(wait_until="networkidle")
+                page.get_by_role("tab", name="Văn phòng").click()
+                page.wait_for_timeout(500)
+                f_after_f5 = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
+                assert f_after_f5 is not None
+                hud_f5 = f_after_f5.locator("#hud-stage").inner_text(timeout=1000)
+                metrics_f5 = f_after_f5.locator("#hud-stats").inner_text(timeout=1000)
+                print(f"Tab switch OK: before={stage_before_switch}, after={stage_after_switch} ({req_after_switch})")
+                print(f"After F5 reload: hud={hud_f5}, metrics={metrics_f5}")
+            finally:
+                browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
