@@ -595,8 +595,8 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
                     page.wait_for_timeout(200)
                 assert stage_before_switch, "Khong dat moc DESIGNER/DEV truoc khi chuyen tab"
 
-                # Doi tab sang "Xay dung san pham" roi quay lai "Van phong"
-                page.get_by_role("tab", name="Xây dựng sản phẩm").click()
+                # Doi tab sang "San pham" roi quay lai "Van phong"
+                page.get_by_role("tab", name="Sản phẩm").click()
                 page.wait_for_timeout(900)
                 page.get_by_role("tab", name="Văn phòng").click()
                 page.wait_for_timeout(400)
@@ -614,7 +614,7 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
                     try:
                         st_line = frame.locator("#status-line").inner_text(timeout=300)
                         hud_now = frame.locator("#hud-stage").inner_text(timeout=300)
-                        if "TESTER" in hud_now or "Hoàn tất" in st_line or "PASS" in st_line:
+                        if "TESTER" in hud_now or "RẢNH" in hud_now or "Lượt gần nhất" in st_line or "PASS" in st_line:
                             reached_later = True
                             break
                     except Exception:
@@ -635,7 +635,8 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
                             pass
                     page.wait_for_timeout(200)
 
-                page.reload(wait_until="networkidle")
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_timeout(1200)
                 page.get_by_role("tab", name="Văn phòng").click()
                 page.wait_for_timeout(500)
                 f_after_f5 = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-stage").count() > 0), None)
@@ -788,3 +789,222 @@ def test_workflow_event_mapping_4_scenarios_with_shots(tmp_path: Path, monkeypat
                 page.close()
         finally:
             browser.close()
+
+
+def test_chatter_bank_and_seeded_director() -> None:
+    import random
+    import pytest
+    from pixel_office import (
+        format_chatter_line,
+        generate_chatter_exchange,
+        load_chatter_bank,
+        render_office_html,
+        validate_chatter_bank,
+    )
+
+    bank = load_chatter_bank()
+    assert len(bank["contexts"]) >= 6
+    assert len(bank["pairs"]) >= 6
+    for ctx in ("startup", "idle_general", "after_pass_r1", "after_fix_pass", "after_quota_error", "after_request_limit"):
+        lines = generate_chatter_exchange("pm", "dev", context=ctx, fix_round=2, requests=5, rng=random.Random(123))
+        assert 2 <= len(lines) <= 4
+        for spk, txt in lines:
+            assert spk in ("pm", "dev")
+            assert 1 <= len(txt) <= 40
+
+    assert len(format_chatter_line("Sửa {fix_round} vòng, {requests} req!", fix_round=3, requests=12)) <= 40
+    with pytest.raises(ValueError):
+        validate_chatter_bank({"contexts": {"startup": ["bad {spec_text}"]}, "pairs": {}})
+
+    h1 = render_office_html([], options={"mode": "ambient", "seed": 2026, "ambient_scale": 0.15})
+    h2 = render_office_html([], options={"mode": "ambient", "seed": 2026, "ambient_scale": 0.15})
+    assert h1 == h2
+    assert "SỐNG TỰ NHIÊN" in h1
+
+
+def test_living_office_ambient_conversations_and_perf_playwright(tmp_path: Path) -> None:
+    from pixel_office import render_office_html
+
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    html = render_office_html([], options={"mode": "ambient", "seed": 42, "ambient_scale": 0.12, "speed": 2.0})
+    hp = tmp_path / "ambient.html"
+    hp.write_text(html, encoding="utf-8")
+
+    html_no_assets = render_office_html([], options={"mode": "ambient", "seed": 42, "ambient_scale": 0.12, "use_assets": False})
+    hp_na = tmp_path / "ambient_no_assets.html"
+    hp_na.write_text(html_no_assets, encoding="utf-8")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            # 1. Desktop 1280px: di chuyen, hoi thoai 2 bong bong, khong loi console, khong cuon ngang, do RAM
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            errors: list[str] = []
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(hp.as_uri(), wait_until="load")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+            init_pos = page.evaluate(
+                "() => Array.from(document.querySelectorAll('.agent-tag')).map(el => el.style.left + ',' + el.style.top)"
+            )
+            seen_bubbles: list[str] = []
+            moved = False
+            shot_roam = False
+            shot_convo = False
+            deadline = time.time() + 12.0
+            while time.time() < deadline and (not moved or len(seen_bubbles) < 2):
+                cur_pos = page.evaluate(
+                    "() => Array.from(document.querySelectorAll('.agent-tag')).map(el => el.style.left + ',' + el.style.top)"
+                )
+                if cur_pos != init_pos:
+                    moved = True
+                    if not shot_roam:
+                        page.screenshot(path=str(SHOTS_DIR / "ambient_roam.png"))
+                        shot_roam = True
+                for b in page.locator(".bubble:visible").all_inner_texts():
+                    if b and b not in seen_bubbles and "..." not in b:
+                        assert len(b) <= 40, f"Bong bong qua dai: {b!r}"
+                        seen_bubbles.append(b)
+                        if not shot_convo:
+                            page.screenshot(path=str(SHOTS_DIR / "ambient_convo.png"))
+                            shot_convo = True
+                page.wait_for_timeout(150)
+
+            assert moved, "Nhan vat khong di chuyen khoi vi tri ban dau o che do tu nhien"
+            assert len(seen_bubbles) >= 2, f"Chua thay cuoc tro chuyen >= 2 bong bong: {seen_bubbles}"
+
+            # Kiem tra nut tat Hoi thoai / Di lai tu nhien
+            page.locator("#btn-toggle-chatter").click()
+            assert page.locator("#btn-toggle-chatter").get_attribute("aria-pressed") == "false"
+            page.locator("#btn-toggle-roam").click()
+            assert page.locator("#btn-toggle-roam").get_attribute("aria-pressed") == "false"
+
+            # Kiem tra tab an (document.hidden = true): vi tri khong doi khi tab an
+            page.locator("#btn-toggle-roam").click()
+            page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'));")
+            pos_hidden_1 = page.evaluate("() => Array.from(document.querySelectorAll('.agent-tag')).map(el => el.style.left + ',' + el.style.top)")
+            page.wait_for_timeout(400)
+            pos_hidden_2 = page.evaluate("() => Array.from(document.querySelectorAll('.agent-tag')).map(el => el.style.left + ',' + el.style.top)")
+            assert pos_hidden_1 == pos_hidden_2, "Trang van cap nhat khi document.hidden = true"
+
+            assert not errors, f"Loi console: {errors}"
+            page.close()
+
+            # 2. Mobile 375px + che do fillRect (thieu sprite)
+            p_mob = browser.new_page(viewport={"width": 375, "height": 760})
+            p_mob.goto(hp_na.as_uri(), wait_until="load")
+            p_mob.wait_for_timeout(500)
+            assert p_mob.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert "đang dùng hình vẽ đơn giản" in p_mob.content()
+            p_mob.close()
+        finally:
+            browser.close()
+
+
+def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(BASE_DIR / "app.py"),
+            "--server.headless",
+            "true",
+            "--server.port",
+            str(port),
+            "--browser.gatherUsageStats",
+            "false",
+        ],
+        cwd=str(BASE_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        ready = False
+        for _ in range(40):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.35)
+        assert ready, "Streamlit khong khoi dong kip"
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                errors: list[str] = []
+                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+                page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
+                frame = None
+                for _ in range(30):
+                    if page.get_by_text("Giao việc").is_visible():
+                        frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-mode").count() > 0), None)
+                        if frame is not None:
+                            break
+                    page.wait_for_timeout(250)
+
+                # Tab dau tien la Van phong + Giao viec + che do SONG TU NHIEN
+                assert page.get_by_role("tab", name="Văn phòng").get_attribute("aria-selected") == "true"
+                assert page.get_by_text("Giao việc").is_visible()
+                assert frame is not None
+                assert "SỐNG TỰ NHIÊN" in frame.locator("#hud-mode").inner_text()
+
+                # Danh dau bien JS ben trong iframe de kiem chung iframe KHONG bi dung lai khi rerun
+                frame.evaluate("window.__LIVE_KEEP = 'still_alive'")
+                page.get_by_placeholder("vi-du-gioi-thieu-llm").fill("test-rerun-1")
+                page.wait_for_timeout(350)
+                page.get_by_placeholder("vi-du-gioi-thieu-llm").fill("test-rerun-2")
+                page.wait_for_timeout(350)
+                assert frame.evaluate("window.__LIVE_KEEP") == "still_alive", "Iframe bi dung lai khi Streamlit rerun!"
+
+                # Bam Chay thu (khong ton request) -> chup giua luot & sau luot
+                page.get_by_role("button", name="Chạy thử (không tốn request)").click()
+                got_mid = False
+                got_post = False
+                deadline = time.time() + 28.0
+                while time.time() < deadline and not got_post:
+                    try:
+                        mode_txt = frame.locator("#hud-mode").inner_text(timeout=300)
+                        st_txt = frame.locator("#status-line").inner_text(timeout=300)
+                        if not got_mid and "KỊCH BẢN MẪU" in mode_txt and "DEV" in frame.locator("#hud-stage").inner_text(timeout=300):
+                            got_mid = True
+                            page.screenshot(path=str(SHOTS_DIR / "live_mid_run.png"))
+                        if "Lượt gần nhất:" in st_txt:
+                            got_post = True
+                            page.screenshot(path=str(SHOTS_DIR / "live_post_run.png"))
+                            break
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(250)
+                assert got_mid and got_post, f"Thieu moc mid={got_mid} post={got_post}"
+
+                # Sang tab San pham va chup anh
+                page.get_by_role("tab", name="Sản phẩm").click()
+                page.wait_for_timeout(500)
+                page.screenshot(path=str(SHOTS_DIR / "tab_san_pham.png"))
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+                # Kiem tra 375px khong cuon ngang
+                page.set_viewport_size({"width": 375, "height": 800})
+                page.get_by_role("tab", name="Văn phòng").click()
+                page.wait_for_timeout(400)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                assert not errors, f"Console errors: {errors}"
+            finally:
+                browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
