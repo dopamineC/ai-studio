@@ -53,6 +53,9 @@ class LiveEventServer:
     ) -> None:
         self._lock = threading.Lock()
         self._run_id = run_id
+        self._mode = "ambient"
+        self._project_name = "ai-studio"
+        self._theme = "blue"
         self._events: list[dict[str, Any]] = []
         self._done = False
         self._server: ThreadingHTTPServer | None = None
@@ -156,16 +159,25 @@ class LiveEventServer:
                     since = 0
                 req_run_id = (qs.get("run_id") or [""])[0]
                 with parent._lock:
-                    if req_run_id and parent._run_id and req_run_id != parent._run_id:
-                        events_slice: list[dict[str, Any]] = []
-                        done = True
+                    cur_run_id = parent._run_id
+                    if parent._run_id and req_run_id != parent._run_id:
+                        events_slice: list[dict[str, Any]] = list(parent._events[:MAX_EVENTS_PER_RESPONSE])
+                        since_reset = True
+                        done = parent._done
                     else:
                         events_slice = list(parent._events[since : since + MAX_EVENTS_PER_RESPONSE])
+                        since_reset = False
                         done = parent._done
-                    cur_run_id = parent._run_id
+                    cur_mode = parent._mode
+                    cur_proj = parent._project_name
+                    cur_theme = parent._theme
 
                 payload: dict[str, Any] = {
                     "run_id": cur_run_id,
+                    "mode": cur_mode,
+                    "project_name": cur_proj,
+                    "theme": cur_theme,
+                    "since_reset": since_reset,
                     "events": events_slice,
                     "done": done,
                 }
@@ -211,11 +223,30 @@ class LiveEventServer:
             self._atexit_registered = True
         return self.port
 
-    def reset(self, run_id: str) -> None:
+    def reset(
+        self,
+        run_id: str,
+        *,
+        mode: str = "live",
+        project_name: str = "ai-studio",
+        theme: str = "blue",
+    ) -> None:
         with self._lock:
             self._run_id = run_id
+            self._mode = mode
+            self._project_name = project_name
+            self._theme = theme
             self._events = []
             self._done = False
+
+    def set_meta(self, *, mode: str | None = None, project_name: str | None = None, theme: str | None = None) -> None:
+        with self._lock:
+            if mode is not None:
+                self._mode = mode
+            if project_name is not None:
+                self._project_name = project_name
+            if theme is not None:
+                self._theme = theme
 
     def push(self, event: dict[str, Any]) -> None:
         clean = sanitize_live_event(event)

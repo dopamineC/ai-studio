@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from config import mask_secrets
+from pixel_office.chatter import load_chatter_bank
 
 VALID_STAGES = {"pm", "designer", "dev", "tester", "all"}
 VALID_EVENT_TYPES = {"run_start", "stage_start", "stage_end", "tester_fail", "fix_round", "tester_pass", "run_end"}
@@ -94,8 +95,11 @@ def _load_compiled_sprites() -> dict[str, str]:
 
 def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] | None = None) -> str:
     """Sinh chuỗi HTML tự chứa cho văn phòng pixel 2D (24x14 ô, 2 phòng + cửa thông)."""
-    events = validate_timeline(timeline)
     opts = options or {}
+    if opts.get("mode") == "ambient" and (timeline is None or len(timeline) == 0):
+        events = []
+    else:
+        events = validate_timeline(timeline)
     project_name = mask_secrets(str(opts.get("project_name") or "demo-studio"))[:28]
     theme_name = str(opts.get("theme") or "blue").strip().lower()
     if theme_name not in THEME_COLORS:
@@ -124,6 +128,16 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     live_mode = bool(opts.get("live_mode", bool(live_port)))
     live_run_id = str(opts.get("live_run_id") or "")
     resume = bool(opts.get("resume", False))
+    mode = str(opts.get("mode") or ("live" if live_mode else "demo")).strip().lower()
+    if mode not in ("ambient", "demo", "live", "replay"):
+        mode = "ambient"
+    seed = opts.get("seed")
+    if seed is not None:
+        seed = int(seed)
+    ambient_scale = float(opts.get("ambient_scale", 1.0))
+    if ambient_scale <= 0:
+        ambient_scale = 1.0
+    chatter_bank = load_chatter_bank()
 
     payload_json = _safe_json({
         "events": events,
@@ -139,6 +153,10 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         "liveMode": live_mode,
         "liveRunId": live_run_id,
         "resume": resume,
+        "mode": mode,
+        "seed": seed,
+        "ambientScale": ambient_scale,
+        "chatter": chatter_bank,
         "sprites": sprites,
     })
 
@@ -303,10 +321,13 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         <option value="1" selected>1x</option>
         <option value="2">2x</option>
       </select>
+      <button id="btn-toggle-chatter" type="button" aria-pressed="true">Hội thoại: Bật</button>
+      <button id="btn-toggle-roam" type="button" aria-pressed="true">Đi lại tự nhiên: Bật</button>
     </div>
     <div class="wall-hud">
+      <span class="pill" id="hud-mode" style="background:#1e3a8a;border-color:#3b82f6;color:#eff6ff">SỐNG TỰ NHIÊN</span>
       <span class="pill"><span class="swatch"></span><span id="hud-proj">{project_name}</span></span>
-      <span class="pill" id="hud-stage">STAGE: CHỜ</span>
+      <span class="pill" id="hud-stage">STAGE: RẢNH</span>
       <span class="pill" id="hud-stats">REQ: 0 | TOK: 0</span>
       <span class="pill" id="hud-time">0.0s / 0.0s</span>
       {fallback_badge_html}
@@ -337,6 +358,10 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   const btnPlay = document.getElementById("btn-play");
   const btnReplay = document.getElementById("btn-replay");
   const selSpeed = document.getElementById("sel-speed");
+  const btnToggleChatter = document.getElementById("btn-toggle-chatter");
+  const btnToggleRoam = document.getElementById("btn-toggle-roam");
+  const hudMode = document.getElementById("hud-mode");
+  const hudProj = document.getElementById("hud-proj");
   const hudTime = document.getElementById("hud-time");
   const hudStage = document.getElementById("hud-stage");
   const hudStats = document.getElementById("hud-stats");
@@ -345,8 +370,42 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let playing = DATA.autoplay;
   let speed = DATA.speed;
+  let chatterEnabled = true;
+  let roamEnabled = true;
+  let currentMode = DATA.mode || (DATA.liveMode ? "live" : "demo");
+  const ambientScale = Math.max(0.05, Number(DATA.ambientScale || 1.0));
   selSpeed.value = String(speed === 1 ? 1 : speed);
   btnPlay.textContent = playing ? "Dừng" : "Phát";
+
+  function setModeBadge(m) {{
+    currentMode = m || "ambient";
+    const labels = {{
+      ambient: ["SỐNG TỰ NHIÊN", "#1e3a8a", "#3b82f6"],
+      demo: ["KỊCH BẢN MẪU", "#78350f", "#f59e0b"],
+      live: ["LƯỢT THẬT", "#14532d", "#22c55e"],
+      replay: ["XEM LẠI", "#4c1d95", "#a78bfa"],
+    }};
+    const [txt, bg, bd] = labels[currentMode] || labels.ambient;
+    if (hudMode) {{
+      hudMode.textContent = txt;
+      hudMode.style.background = bg;
+      hudMode.style.borderColor = bd;
+    }}
+  }}
+  setModeBadge(currentMode);
+
+  // Bộ sinh số ngẫu nhiên có hạt giống (mulberry32)
+  function mulberry32(a) {{
+    let t = a >>> 0;
+    return function() {{
+      t |= 0; t = (t + 0x6D2B79F5) | 0;
+      let r = Math.imul(t ^ (t >>> 15), 1 | t);
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    }};
+  }}
+  const rng = mulberry32(DATA.seed != null ? Number(DATA.seed) : ((Date.now() ^ 0x9e3779b9) >>> 0));
+  const randRange = (lo, hi) => lo + rng() * (hi - lo);
 
   const imgs = {{}};
   for (const [key, src] of Object.entries(DATA.sprites || {{}})) {{
@@ -402,14 +461,25 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     }}
   }}
 
-  function bfsPath(sx, sy, tx, ty) {{
+  function isOccupiedByOther(x, y, selfId) {{
+    for (const other of Object.values(state.agents)) {{
+      if (other.id === selfId) continue;
+      if (other.gx === x && other.gy === y) return true;
+      if (other.path && other.path.length > 0) {{
+        const dest = other.path[other.path.length - 1];
+        if (dest[0] === x && dest[1] === y) return true;
+      }}
+    }}
+    return false;
+  }}
+
+  function bfsPath(sx, sy, tx, ty, selfId, avoidOthers) {{
     if (sx === tx && sy === ty) return [];
-    // Tìm đường ngắn nhất với ít lần rẽ ngoặt nhất (tránh đi bậc thang làm nhân vật xoay hướng liên tục)
     const key = (x, y) => x + "," + y;
     const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
     const distMap = new Map();
     const prev = new Map();
-    const q = [[sx, sy, 0, 0, 0]]; // [x, y, ldx, ldy, cost]
+    const q = [[sx, sy, 0, 0, 0]];
     distMap.set(key(sx, sy), 0);
     prev.set(key(sx, sy), null);
     while (q.length > 0) {{
@@ -429,7 +499,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       for (const [dx, dy] of dirs) {{
         const nx = cx + dx, ny = cy + dy;
         if (nx < 1 || nx >= COLS - 1 || ny < 3 || ny >= ROWS - 1) continue;
-        if (solid[ny][nx] && !(nx === tx && ny === ty)) continue;
+        if (solid[ny][nx]) continue;
+        if (avoidOthers && !(nx === tx && ny === ty) && isOccupiedByOther(nx, ny, selfId)) continue;
         const turnPenalty = (ldx !== 0 || ldy !== 0) && (dx !== ldx || dy !== ldy) ? 1 : 0;
         const nCost = cost + 100 + turnPenalty;
         const nk = key(nx, ny);
@@ -440,7 +511,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         }}
       }}
     }}
-    return [[tx, ty]];
+    if (avoidOthers) return bfsPath(sx, sy, tx, ty, selfId, false);
+    return [];
   }}
 
   // 4 nhân vật: PM ngồi bàn lớn phía trên quay xuống; Designer, Dev, Tester ngồi 3 bàn thẳng hàng ở giữa
@@ -453,12 +525,146 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
 
   const state = {{
     simTime: 0,
+    ambientTime: 0,
     evIndex: 0,
-    currentStage: "CHỜ",
+    currentStage: "RẢNH",
     requests: 0,
     tokens: 0,
+    runActive: false,
+    lastContext: "startup",
+    lastFixRound: 0,
+    lastRequests: 0,
+    lastSummary: "",
+    activeConvos: [],
+    pairCooldowns: {{}},
+    nextConvoAt: 2.5 * ambientScale,
+    celebrateUntil: 0,
     agents: {{}},
   }};
+
+  const SCENIC_POIS = [
+    {{ target: [24, 4], dir: "right", status: "idle", bubble: "Uống nước...", weight: 2 }},
+    {{ target: [2, 6],  dir: "up",    status: "idle", bubble: "Nghỉ sofa chút...", weight: 2 }},
+    {{ target: [5, 3],  dir: "up",    status: "idle", bubble: "Đọc tài liệu...", weight: 2 }},
+    {{ target: [21, 3], dir: "up",    status: "idle", bubble: "Xem bảng trắng...", weight: 2 }},
+    {{ target: [2, 12], dir: "left",  status: "idle", bubble: "Kiểm tra máy in...", weight: 1 }},
+    {{ target: [13, 12],dir: "right", status: "idle", bubble: "Ngắm cây xanh...", weight: 1 }},
+  ];
+
+  function fmtChatter(tpl) {{
+    let s = String(tpl || "")
+      .replace(/\\{{fix_round\\}}/g, String(state.lastFixRound || 0))
+      .replace(/\\{{requests\\}}/g, String(state.lastRequests || 0));
+    if (s.length > 40) s = s.slice(0, 39) + "…";
+    return s;
+  }}
+
+  function pickWeightedActivity(ag) {{
+    const r = rng();
+    if (r < 0.32) {{
+      return {{ target: AGENTS[ag.id].desk, dir: AGENTS[ag.id].workDir, status: "working", bubble: "" }};
+    }}
+    if (r < 0.78) {{
+      const totalW = SCENIC_POIS.reduce((a, p) => a + p.weight, 0);
+      let pick = rng() * totalW;
+      for (const poi of SCENIC_POIS) {{
+        pick -= poi.weight;
+        if (pick <= 0) return {{ ...poi }};
+      }}
+      return {{ ...SCENIC_POIS[0] }};
+    }}
+    for (let k = 0; k < 12; k++) {{
+      const rx = 1 + Math.floor(rng() * (COLS - 2));
+      const ry = 3 + Math.floor(rng() * (ROWS - 4));
+      if (!solid[ry][rx] && !isOccupiedByOther(rx, ry, ag.id)) {{
+        return {{ target: [rx, ry], dir: ["down","up","left","right"][Math.floor(rng()*4)], status: "idle", bubble: "" }};
+      }}
+    }}
+    return {{ target: AGENTS[ag.id].lounge, dir: AGENTS[ag.id].meetDir, status: "idle", bubble: "" }};
+  }}
+
+  function canonicalPair(a, b) {{
+    const ord = {{ pm: 0, designer: 1, dev: 2, tester: 3 }};
+    return (ord[a] ?? 9) <= (ord[b] ?? 9) ? `${{a}}_${{b}}` : `${{b}}_${{a}}`;
+  }}
+
+  function cancelConvo(convoId, interruptingId) {{
+    const idx = state.activeConvos.findIndex(c => c.id === convoId);
+    if (idx === -1) return;
+    const cv = state.activeConvos[idx];
+    state.activeConvos.splice(idx, 1);
+    for (const pid of [cv.a, cv.b]) {{
+      const pag = state.agents[pid];
+      if (!pag) continue;
+      pag.convoId = null;
+      if (pid !== interruptingId && !pag.busy) {{
+        pag.bubble = "";
+        pag.nextIdleAt = state.ambientTime + randRange(2.0, 5.0) * ambientScale;
+      }}
+    }}
+  }}
+
+  function findAdjacentMeetTiles(selfA, selfB) {{
+    const candidates = [
+      [[6, 6], [7, 6], "right", "left"],
+      [[18, 6], [19, 6], "right", "left"],
+      [[19, 9], [20, 9], "right", "left"],
+      [[4, 7], [5, 7], "right", "left"],
+      [[9, 6], [9, 7], "down", "up"],
+      [[15, 7], [16, 7], "right", "left"],
+    ];
+    const startIdx = Math.floor(rng() * candidates.length);
+    for (let i = 0; i < candidates.length; i++) {{
+      const [t1, t2, d1, d2] = candidates[(startIdx + i) % candidates.length];
+      if (!solid[t1[1]][t1[0]] && !solid[t2[1]][t2[0]] &&
+          !isOccupiedByOther(t1[0], t1[1], selfA) && !isOccupiedByOther(t2[0], t2[1], selfB)) {{
+        return [t1, t2, d1, d2];
+      }}
+    }}
+    return null;
+  }}
+
+  function startRandomConversation() {{
+    if (!chatterEnabled || !roamEnabled || reduceMotion) return;
+    if (state.activeConvos.length >= 2) return;
+    const free = Object.values(state.agents).filter(
+      a => !a.busy && !a.convoId && a.path.length === 0 && (state.ambientTime - (a.lastTalkAt || -99)) >= 8 * ambientScale
+    );
+    if (free.length < 2) return;
+    for (let attempt = 0; attempt < 6; attempt++) {{
+      const i1 = Math.floor(rng() * free.length);
+      let i2 = Math.floor(rng() * free.length);
+      if (i1 === i2) continue;
+      const a = free[i1], b = free[i2];
+      const pk = canonicalPair(a.id, b.id);
+      if ((state.pairCooldowns[pk] || -99) > state.ambientTime) continue;
+      const spot = findAdjacentMeetTiles(a.id, b.id);
+      if (!spot) continue;
+      const [t1, t2, d1, d2] = spot;
+      const bank = DATA.chatter || {{}};
+      const ctxPool = (bank.contexts && (bank.contexts[state.lastContext] || bank.contexts.idle_general)) || ["Cà phê thôi!"];
+      const pairPool = (bank.pairs && bank.pairs[pk]) || [];
+      const pool = ctxPool.concat(pairPool);
+      const turns = 2 + Math.floor(rng() * 3);
+      const lines = [];
+      for (let t = 0; t < turns; t++) {{
+        const spk = t % 2 === 0 ? a.id : b.id;
+        const src = (t % 2 === 1 && pairPool.length > 0) ? pairPool : pool;
+        const raw = src[Math.floor(rng() * src.length)];
+        lines.push({{ speaker: spk, text: fmtChatter(raw) }});
+      }}
+      const cid = "cv_" + Math.floor(rng() * 1e9);
+      state.pairCooldowns[pk] = state.ambientTime + 20 * ambientScale;
+      a.convoId = cid; b.convoId = cid;
+      state.activeConvos.push({{
+        id: cid, a: a.id, b: b.id, dirA: d1, dirB: d2,
+        lines, stepIdx: 0, phase: "walking", nextLineAt: 0,
+      }});
+      moveTo(a, t1, "idle", d1, "", null);
+      moveTo(b, t2, "idle", d2, "", null);
+      return;
+    }}
+  }}
 
   const domRefs = {{}};
   for (const id of Object.keys(AGENTS)) {{
@@ -479,10 +685,12 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     }}
     state.simTime = 0;
     state.evIndex = 0;
-    state.currentStage = "CHỜ";
+    state.currentStage = "RẢNH";
     state.requests = 0;
     state.tokens = 0;
-    hudStage.textContent = "STAGE: CHỜ";
+    state.runActive = false;
+    state.activeConvos = [];
+    hudStage.textContent = "STAGE: RẢNH";
     hudStats.textContent = "REQ: 0 | TOK: 0";
     for (const [id, cfg] of Object.entries(AGENTS)) {{
       state.agents[id] = {{
@@ -502,10 +710,17 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         afterReturn: null,
         returnTimer: null,
         busy: false,
-        nextIdleAt: 6.5 + (Object.keys(AGENTS).indexOf(id) * 1.5),
+        convoId: null,
+        lastTalkAt: -99,
+        stuckTime: 0,
+        lastPx: cfg.lounge[0] * TILE,
+        lastPy: cfg.lounge[1] * TILE,
+        nextIdleAt: randRange(1.0, 4.5) * ambientScale,
       }};
     }}
-    statusLine.textContent = "Sẵn sàng phát kịch bản văn phòng pixel.";
+    statusLine.textContent = currentMode === "ambient"
+      ? "Văn phòng đang hoạt động tự nhiên. Nhập yêu cầu hoặc bấm Chạy thử."
+      : "Sẵn sàng phát kịch bản văn phòng pixel.";
   }}
 
   function moveTo(ag, target, nextStatus, endDir, bubble, carry) {{
@@ -514,13 +729,17 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     const sy = Math.max(3, Math.min(ROWS - 2, Math.round(ag.py / TILE)));
     ag.gx = sx;
     ag.gy = sy;
-    ag.path = bfsPath(sx, sy, target[0], target[1]);
+    ag.stuckTime = 0;
+    if (reduceMotion) {{
+      snapTo(ag, target, nextStatus, endDir, bubble, carry);
+      return;
+    }}
+    ag.path = bfsPath(sx, sy, target[0], target[1], ag.id, true);
     if (ag.path.length > 0 && ag.path[0][0] === sx && ag.path[0][1] === sy) ag.path.shift();
     ag.status = ag.path.length > 0 ? "walking" : nextStatus;
     ag.pendingStatus = nextStatus;
     ag.endDir = endDir || "down";
     if (ag.status === "walking" && ag.path.length > 0) {{
-      // Đặt ngay hướng đi của bước đầu tiên để không bị nháy hướng cũ 1 frame khi bắt đầu đi
       const dx0 = ag.path[0][0] * TILE - ag.px;
       const dy0 = ag.path[0][1] * TILE - ag.py;
       if (Math.abs(dx0) >= Math.abs(dy0)) {{
@@ -568,8 +787,11 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     const go = instant ? snapTo : moveTo;
     const order = ["pm", "designer", "dev", "tester"];
     if (ev.type === "run_start") {{
+      state.runActive = true;
+      state.celebrateUntil = 0;
       for (const id of order) {{
         const ag = state.agents[id];
+        if (ag.convoId) cancelConvo(ag.convoId, id);
         ag.busy = false;
         ag.afterReturn = null;
         if (instant) snapTo(ag, AGENTS[id].lounge, "idle", AGENTS[id].meetDir, "", null);
@@ -578,6 +800,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       const stageKey = ev.type === "fix_round" ? "dev" : ev.stage;
       const ag = state.agents[stageKey];
       if (ag) {{
+        if (ag.convoId) cancelConvo(ag.convoId, ag.id);
         ag.busy = true;
         ag.afterReturn = null;
         go(ag, AGENTS[stageKey].desk, "working", AGENTS[stageKey].workDir, ev.message, null);
@@ -646,26 +869,42 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "PASS!", null);
       }}
     }} else if (ev.type === "run_end") {{
-      const fs = String(ev.final_status || "PASS").toUpperCase();
-      const isOk = fs.indexOf("PASS") === 0;
+      const fs = String(ev.final_status || "PASS").trim();
+      const isOk = fs.toUpperCase().indexOf("PASS") === 0;
+      state.runActive = false;
+      state.lastFixRound = Number(ev.fix_round || 0);
+      state.lastRequests = Number(ev.requests || state.requests || 0);
+      if (isOk) {{
+        state.lastContext = state.lastFixRound > 0 ? "after_fix_pass" : "after_pass_r1";
+      }} else if (fs.indexOf("giới hạn") !== -1) {{
+        state.lastContext = "after_request_limit";
+      }} else {{
+        state.lastContext = "after_quota_error";
+      }}
+      state.lastSummary = `Lượt gần nhất: ${{fs}} · ${{state.lastRequests}} request · ${{state.simTime.toFixed(1)}}s`;
+      statusLine.textContent = state.lastSummary;
+      hudStage.textContent = "STAGE: RẢNH";
+      state.celebrateUntil = state.ambientTime + 3.2 * ambientScale;
       for (const id of order) {{
         const ag = state.agents[id];
+        if (ag.convoId) cancelConvo(ag.convoId, id);
         ag.busy = true;
         ag.afterReturn = null;
         if (isOk) {{
           go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "Hoàn tất!", null);
         }} else {{
-          go(ag, AGENTS[id].lounge, "error", AGENTS[id].meetDir, ev.final_status || "Dừng vì lỗi!", "error");
+          go(ag, AGENTS[id].lounge, "error", AGENTS[id].meetDir, fs || "Dừng vì lỗi!", "error");
         }}
       }}
     }}
   }}
 
-  const maxTime = DATA.events[DATA.events.length - 1].t + 3.0;
+  const hasInitialTimeline = currentMode !== "ambient" && DATA.events && DATA.events.length > 0;
+  let maxTime = hasInitialTimeline ? (DATA.events[DATA.events.length - 1].t + 3.0) : 0;
   resetSim();
-  let liveIdx = DATA.events.length;
-  if (DATA.liveMode) {{
-    // Chế độ live: áp dụng các sự kiện đã có (tua nhanh nếu resume) rồi chờ sự kiện mới từ server
+  let liveIdx = hasInitialTimeline ? DATA.events.length : 0;
+  let curRunId = DATA.liveRunId || "";
+  if (DATA.liveMode && hasInitialTimeline) {{
     if (DATA.resume && DATA.events.length > 1) {{
       for (let i = 0; i < DATA.events.length - 1; i++) applyEvent(DATA.events[i], true);
       applyEvent(DATA.events[DATA.events.length - 1], false);
@@ -673,27 +912,57 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       for (let i = 0; i < DATA.events.length; i++) applyEvent(DATA.events[i], DATA.resume);
     }}
     state.evIndex = DATA.events.length;
-    if (DATA.livePort) {{
-      const pollTimer = setInterval(() => {{
-        const url = ["ht", "tp://127.0.0.1:", DATA.livePort, "/events?since=", liveIdx, "&run_id=", encodeURIComponent(DATA.liveRunId || ""), "&token=", encodeURIComponent(DATA.liveToken || "")].join("");
-        fetch(url).then(r => r.ok ? r.json() : null).then(res => {{
-          if (res && Array.isArray(res.events) && res.events.length > 0) {{
-            for (const ev of res.events) {{
-              DATA.events.push(ev);
-              applyEvent(ev, false);
-              liveIdx++;
-            }}
-            state.evIndex = DATA.events.length;
-          }}
-          if (res && res.done) clearInterval(pollTimer);
-        }}).catch(() => {{}});
-      }}, 350);
-    }}
-  }} else if (DATA.resume && DATA.events.length > 0) {{
+  }} else if (!DATA.liveMode && DATA.resume && hasInitialTimeline) {{
     for (let i = 0; i < DATA.events.length - 1; i++) applyEvent(DATA.events[i], true);
     applyEvent(DATA.events[DATA.events.length - 1], false);
     state.evIndex = DATA.events.length;
     state.simTime = DATA.events[DATA.events.length - 1].t;
+  }}
+
+  let isPageVisible = !document.hidden;
+  let isInViewport = true;
+  if ("IntersectionObserver" in window) {{
+    const io = new IntersectionObserver(entries => {{
+      for (const ent of entries) isInViewport = ent.isIntersecting;
+    }}, {{ threshold: 0.05 }});
+    io.observe(stageBox);
+  }}
+  document.addEventListener("visibilitychange", () => {{
+    isPageVisible = !document.hidden;
+    lastTs = performance.now();
+  }});
+
+  if (DATA.livePort) {{
+    let pollInFlight = false;
+    setInterval(() => {{
+      if (!isPageVisible || !isInViewport || pollInFlight) return;
+      pollInFlight = true;
+      const url = ["ht", "tp://127.0.0.1:", DATA.livePort, "/events?since=", liveIdx, "&run_id=", encodeURIComponent(curRunId), "&token=", encodeURIComponent(DATA.liveToken || "")].join("");
+      fetch(url).then(r => r.ok ? r.json() : null).then(res => {{
+        if (!res) return;
+        if (res.since_reset && res.run_id) {{
+          curRunId = res.run_id;
+          liveIdx = 0;
+          DATA.events = [];
+          state.simTime = 0;
+          if (res.mode) setModeBadge(res.mode);
+          if (res.project_name && hudProj) hudProj.textContent = res.project_name;
+          if (res.theme && DATA.themeMap && DATA.themeMap[res.theme]) {{
+            const hex = DATA.themeMap[res.theme];
+            const sw = document.querySelector(".swatch");
+            if (sw) sw.style.background = hex;
+          }}
+        }}
+        if (Array.isArray(res.events) && res.events.length > 0) {{
+          for (const ev of res.events) {{
+            DATA.events.push(ev);
+            applyEvent(ev, false);
+            liveIdx++;
+          }}
+          state.evIndex = DATA.events.length;
+        }}
+      }}).catch(() => {{}}).finally(() => {{ pollInFlight = false; }});
+    }}, 350);
   }}
 
   btnPlay.addEventListener("click", () => {{
@@ -708,22 +977,87 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   selSpeed.addEventListener("change", () => {{
     speed = parseFloat(selSpeed.value) || 1.0;
   }});
+  if (btnToggleChatter) {{
+    btnToggleChatter.addEventListener("click", () => {{
+      chatterEnabled = !chatterEnabled;
+      btnToggleChatter.textContent = chatterEnabled ? "Hội thoại: Bật" : "Hội thoại: Tắt";
+      btnToggleChatter.setAttribute("aria-pressed", chatterEnabled ? "true" : "false");
+      if (!chatterEnabled) {{
+        for (const cv of [...state.activeConvos]) cancelConvo(cv.id, "");
+      }}
+    }});
+  }}
+  if (btnToggleRoam) {{
+    btnToggleRoam.addEventListener("click", () => {{
+      roamEnabled = !roamEnabled;
+      btnToggleRoam.textContent = roamEnabled ? "Đi lại tự nhiên: Bật" : "Đi lại tự nhiên: Tắt";
+      btnToggleRoam.setAttribute("aria-pressed", roamEnabled ? "true" : "false");
+    }});
+  }}
 
   function update(dt) {{
-    if (playing) {{
+    if (!playing) return;
+    state.ambientTime += dt * speed;
+    if (state.runActive || (currentMode === "demo" || currentMode === "replay")) {{
       state.simTime += dt * speed;
-      if (!DATA.liveMode) {{
-        while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
-          applyEvent(DATA.events[state.evIndex]);
-          state.evIndex++;
-        }}
-        if (state.simTime > maxTime) resetSim();
+    }}
+    if (!DATA.liveMode && (currentMode === "demo" || currentMode === "replay") && DATA.events.length > 0) {{
+      while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
+        applyEvent(DATA.events[state.evIndex]);
+        state.evIndex++;
       }}
     }}
-    const totalDisp = DATA.liveMode ? Math.max(state.simTime, 0.1) : maxTime;
-    hudTime.textContent = DATA.liveMode
-      ? `${{state.simTime.toFixed(1)}}s (LIVE)`
-      : `${{Math.min(state.simTime, maxTime).toFixed(1)}}s / ${{totalDisp.toFixed(1)}}s`;
+
+    if (!state.runActive && state.celebrateUntil > 0 && state.ambientTime >= state.celebrateUntil) {{
+      state.celebrateUntil = 0;
+      for (const ag of Object.values(state.agents)) {{
+        ag.busy = false;
+        ag.status = "idle";
+        ag.bubble = "";
+        ag.carry = null;
+        ag.nextIdleAt = state.ambientTime + randRange(1.0, 4.0) * ambientScale;
+      }}
+      if (state.lastSummary) statusLine.textContent = state.lastSummary;
+    }}
+
+    if (DATA.liveMode) {{
+      hudTime.textContent = state.runActive ? `${{state.simTime.toFixed(1)}}s (LIVE)` : "RẢNH";
+    }} else if (currentMode === "ambient") {{
+      hudTime.textContent = "TỰ NHIÊN";
+    }} else {{
+      const totalDisp = Math.max(maxTime, 0.1);
+      hudTime.textContent = `${{Math.min(state.simTime, totalDisp).toFixed(1)}}s / ${{totalDisp.toFixed(1)}}s`;
+    }}
+
+    if (!state.runActive && state.celebrateUntil === 0 && chatterEnabled && roamEnabled && state.ambientTime >= state.nextConvoAt) {{
+      state.nextConvoAt = state.ambientTime + randRange(4.0, 9.0) * ambientScale;
+      startRandomConversation();
+    }}
+    for (const cv of [...state.activeConvos]) {{
+      const agA = state.agents[cv.a], agB = state.agents[cv.b];
+      if (!agA || !agB || agA.busy || agB.busy) {{
+        cancelConvo(cv.id, "");
+        continue;
+      }}
+      if (cv.phase === "walking") {{
+        if (agA.path.length === 0 && agB.path.length === 0) {{
+          agA.dir = cv.dirA; agB.dir = cv.dirB;
+          cv.phase = "talking";
+          cv.nextLineAt = state.ambientTime;
+        }}
+      }} else if (cv.phase === "talking" && state.ambientTime >= cv.nextLineAt) {{
+        if (cv.stepIdx >= cv.lines.length) {{
+          agA.lastTalkAt = state.ambientTime;
+          agB.lastTalkAt = state.ambientTime;
+          cancelConvo(cv.id, "");
+        }} else {{
+          const line = cv.lines[cv.stepIdx++];
+          agA.bubble = line.speaker === agA.id ? line.text : "";
+          agB.bubble = line.speaker === agB.id ? line.text : "";
+          cv.nextLineAt = state.ambientTime + randRange(2.0, 3.0) * ambientScale;
+        }}
+      }}
+    }}
 
     const movePx = 56 * dt * speed;
     for (const ag of Object.values(state.agents)) {{
@@ -733,11 +1067,22 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         const dx = tx - ag.px, dy = ty - ag.py;
         const dist = Math.hypot(dx, dy);
         if (dist > 1.5) {{
-          if (Math.abs(dx) >= Math.abs(dy)) {{
-            ag.dir = dx > 0 ? "right" : "left";
-          }} else {{
-            ag.dir = dy > 0 ? "down" : "up";
+          if (Math.abs(dx) >= Math.abs(dy)) ag.dir = dx > 0 ? "right" : "left";
+          else ag.dir = dy > 0 ? "down" : "up";
+        }}
+        if (Math.hypot(ag.px - ag.lastPx, ag.py - ag.lastPy) < 0.25) {{
+          ag.stuckTime += dt;
+          if (ag.stuckTime > 5.0 && !ag.busy) {{
+            ag.path = [];
+            ag.status = "idle";
+            ag.stuckTime = 0;
+            ag.nextIdleAt = state.ambientTime + 0.5;
+            continue;
           }}
+        }} else {{
+          ag.stuckTime = 0;
+          ag.lastPx = ag.px;
+          ag.lastPy = ag.py;
         }}
         if (dist <= movePx) {{
           ag.px = tx; ag.py = ty;
@@ -753,7 +1098,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
                 ag.returnTimer = null;
                 if (state.agents[ag.id]) {{
                   ag.busy = !!ret.doneBusy;
-                  ag.nextIdleAt = state.simTime + 3.5;
+                  ag.nextIdleAt = state.ambientTime + randRange(3.0, 6.0) * ambientScale;
                   moveTo(ag, ret.target, ret.status, ret.dir, ret.bubble, null);
                 }}
               }}, Math.round(700 / speed));
@@ -763,23 +1108,15 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
           ag.px += (dx / dist) * movePx;
           ag.py += (dy / dist) * movePx;
         }}
-      }} else if (playing && !ag.busy && state.evIndex < DATA.events.length && state.simTime >= (ag.nextIdleAt || 999)) {{
-        // Khi rảnh việc: tự do đi dạo quanh văn phòng, ngồi vào bàn, uống nước hoặc nói chuyện với đồng nghiệp
-        const spots = [
-          {{ target: AGENTS[ag.id].desk,   dir: AGENTS[ag.id].workDir, bubble: "" }},
-          {{ target: AGENTS[ag.id].lounge, dir: AGENTS[ag.id].meetDir, bubble: "" }},
-          {{ target: [2, 6],  dir: "up",    bubble: "Nghỉ chút..." }},
-          {{ target: [24, 4], dir: "right", bubble: "Uống nước..." }},
-          {{ target: [6, 6],  dir: "down",  bubble: "Trao đổi chút nhé!" }},
-          {{ target: [9, 6],  dir: "left",  bubble: "Tiến độ ổn đấy!" }},
-        ];
-        const pickIdx = Math.floor((state.simTime * 3 + ag.gx + ag.gy) % spots.length);
-        const pick = spots[pickIdx];
-        ag.nextIdleAt = state.simTime + 4.0 + (pickIdx % 3);
+      }} else if (!ag.busy && !ag.convoId && !state.runActive && state.celebrateUntil === 0 && roamEnabled && state.ambientTime >= (ag.nextIdleAt || 0)) {{
+        const pick = pickWeightedActivity(ag);
+        ag.nextIdleAt = state.ambientTime + randRange(4.0, 15.0) * ambientScale;
         if (pick.target[0] !== ag.gx || pick.target[1] !== ag.gy) {{
-          moveTo(ag, pick.target, "idle", pick.dir, pick.bubble, null);
-        }} else if (pick.bubble) {{
-          ag.bubble = pick.bubble;
+          moveTo(ag, pick.target, pick.status, pick.dir, pick.bubble, null);
+        }} else {{
+          ag.status = pick.status;
+          ag.dir = pick.dir;
+          ag.bubble = pick.bubble || "";
         }}
       }}
     }}
@@ -1320,15 +1657,26 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   }}
 
   let lastTs = performance.now();
+  let accum = 0;
+  const FIXED_DT = 1 / 30;
   drawScene(lastTs);
-  function loop(now) {{
+  setInterval(() => {{
+    if (!isPageVisible || !isInViewport) {{
+      lastTs = performance.now();
+      return;
+    }}
+    const now = performance.now();
     const dt = Math.min(0.1, (now - lastTs) / 1000);
     lastTs = now;
-    update(dt);
-    drawScene(now);
-    requestAnimationFrame(loop);
-  }}
-  requestAnimationFrame(loop);
+    accum += dt;
+    let stepped = false;
+    while (accum >= FIXED_DT) {{
+      update(FIXED_DT);
+      accum -= FIXED_DT;
+      stepped = true;
+    }}
+    if (stepped) drawScene(now);
+  }}, 33);
 }})();
 </script>
 </body>
