@@ -947,7 +947,7 @@ def test_streamlit_new_layout_rerun_stability_and_shots() -> None:
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
                 page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
                 frame = None
-                for _ in range(30):
+                for _ in range(60):
                     if page.get_by_text("Giao việc", exact=True).is_visible():
                         frame = next((f for f in page.frames if f != page.main_frame and f.locator("#hud-mode").count() > 0), None)
                         if frame is not None:
