@@ -652,3 +652,139 @@ def test_tab_switch_and_f5_reload_mid_run() -> None:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_workflow_event_mapping_4_scenarios_with_shots(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    import config
+    import workflow
+    from config import LLMExecutionError
+    from pixel_office import render_office_html
+
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    fake_out = tmp_path / "output"
+    monkeypatch.setattr(config, "OUTPUT_DIR", fake_out)
+    monkeypatch.setattr(workflow, "OUTPUT_DIR", fake_out)
+    monkeypatch.setenv("TESTER_USE_BROWSER", "false")
+
+    valid_spec = (
+        "# Spec\n"
+        "## Mục tiêu\nTrang test\n"
+        "## Tính năng\n- Hien thi khung\n"
+        "## Yêu cầu giao diện\n- Gon gang\n"
+        "## Giao diện bắt buộc\n### Phần tử tĩnh\n- `#app`: khung chinh\n"
+        "## Tiêu chí nghiệm thu\n- [ ] Co khung {check: contract_ids_present}\n"
+    )
+    valid_designer = '{"theme": "green", "accent": null, "lý_do": "tai chinh"}'
+    valid_dev = (
+        "=== FILE: index.html ===\n"
+        '<!doctype html><html><head><link rel="stylesheet" href="vendor-pico.css">'
+        '<link rel="stylesheet" href="theme-base.css"><link rel="stylesheet" href="design.css">'
+        '<link rel="stylesheet" href="style.css"></head><body><main><div id="app">OK</div></main></body></html>\n'
+        "=== END FILE ===\n"
+        "=== FILE: style.css ===\n#app { padding: 1rem; }\n=== END FILE ===\n"
+    )
+    buggy_dev = (
+        "=== FILE: index.html ===\n"
+        '<!doctype html><html><head><link rel="stylesheet" href="vendor-pico.css">'
+        '<link rel="stylesheet" href="theme-base.css"><link rel="stylesheet" href="design.css">'
+        '<link rel="stylesheet" href="style.css"></head><body><main><div id="wrong">OK</div></main></body></html>\n'
+        "=== END FILE ===\n"
+        "=== FILE: style.css ===\n#app { padding: 1rem; }\n=== END FILE ===\n"
+    )
+
+    monkeypatch.setattr(workflow, "create_pm_agent", lambda pd, model_name=None: SimpleNamespace(llm=SimpleNamespace(model="mock-pm")))
+    monkeypatch.setattr(workflow, "create_designer_agent", lambda pd, model_name=None: SimpleNamespace(llm=SimpleNamespace(model="mock-des")))
+    monkeypatch.setattr(workflow, "create_dev_agent", lambda pd, model_name=None: SimpleNamespace(llm=SimpleNamespace(model="mock-dev")))
+
+    def _run_scenario(name: str, dev_mode: str, max_reqs: int = 20) -> tuple[object, list[dict]]:
+        monkeypatch.setattr(workflow, "MAX_REQUESTS_PER_RUN", max_reqs)
+        dev_calls = {"n": 0}
+
+        def _fake_llm(agent, prompt, label, on_log, budget_state=None):
+            if label == "PM":
+                return valid_spec
+            if label == "Designer":
+                return valid_designer
+            if label == "Dev":
+                dev_calls["n"] += 1
+                if dev_mode == "quota_error":
+                    raise LLMExecutionError("Het quota ngay cua model mock-dev")
+                if dev_mode == "fail_then_pass" and dev_calls["n"] == 1:
+                    return buggy_dev
+                return valid_dev
+            raise AssertionError(f"Unexpected label {label}")
+
+        monkeypatch.setattr(workflow, "_call_direct_llm", _fake_llm)
+        ev_list: list[dict] = []
+        res = workflow.run_studio(
+            request="Lam trang test",
+            project_name=name,
+            on_event=ev_list.append,
+        )
+        return res, ev_list
+
+    # (a) PASS ngay vong dau
+    res_a, ev_a = _run_scenario("sc-a-pass", "pass")
+    assert res_a.success is True and res_a.final_status == "PASS"
+    assert [e["stage"] for e in ev_a if e["type"] == "stage_start"] == ["pm", "designer", "dev", "tester"]
+    assert ev_a[-1]["type"] == "run_end" and ev_a[-1]["final_status"] == "PASS"
+
+    # (b) Tester FAIL -> Dev sua -> PASS
+    res_b, ev_b = _run_scenario("sc-b-fix", "fail_then_pass")
+    assert res_b.success is True and res_b.fix_rounds == 1
+    assert any(e["type"] == "tester_fail" for e in ev_b)
+    assert any(e["type"] == "fix_round" and e["fix_round"] == 1 for e in ev_b)
+    assert any(e["type"] == "tester_pass" and e["fix_round"] == 1 for e in ev_b)
+    assert ev_b[-1]["type"] == "run_end" and ev_b[-1]["final_status"] == "PASS"
+
+    # (c) Dev loi quota giua chung
+    res_c, ev_c = _run_scenario("sc-c-quota", "quota_error")
+    assert res_c.success is False
+    assert ev_c[-1]["type"] == "run_end" and ev_c[-1]["final_status"] == "lỗi hệ thống"
+
+    # (d) Vuot MAX_REQUESTS_PER_RUN
+    res_d, ev_d = _run_scenario("sc-d-limit", "pass", max_reqs=2)
+    assert res_d.success is False
+    assert ev_d[-1]["type"] == "run_end" and ev_d[-1]["final_status"] == "dừng vì giới hạn request"
+
+    scenarios = [
+        ("a_pass_r1", res_a, ev_a, "map_a_pass_r1.png"),
+        ("b_fix_pass", res_b, ev_b, "map_b_fix_pass.png"),
+        ("c_quota_error", res_c, ev_c, "map_c_quota_error.png"),
+        ("d_max_requests", res_d, ev_d, "map_d_max_requests.png"),
+    ]
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            for sc_name, sc_res, sc_ev, shot_name in scenarios:
+                print(f"\n=== Scenario {sc_name} (final_status={sc_res.final_status}) ===")
+                for idx, e in enumerate(sc_ev):
+                    print(
+                        f"  {idx+1}. type={e['type']} stage={e['stage']} "
+                        f"fix_round={e.get('fix_round')} req={e.get('requests')} tok={e.get('tokens')} "
+                        f"msg={str(e.get('message',''))[:45]}"
+                    )
+                html = render_office_html(
+                    sc_ev,
+                    options={
+                        "project_name": sc_res.project_name,
+                        "theme": (sc_res.designer_theme or {}).get("theme", "blue"),
+                        "autoplay": True,
+                        "resume": True,
+                    },
+                )
+                hp = tmp_path / f"{sc_name}.html"
+                hp.write_text(html, encoding="utf-8")
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(hp.as_uri(), wait_until="load")
+                page.wait_for_timeout(450)
+                hud_st = page.locator("#hud-stage").inner_text()
+                hud_stats = page.locator("#hud-stats").inner_text()
+                st_line = page.locator("#status-line").inner_text()
+                bubbles = page.locator(".bubble").all_inner_texts()
+                print(f"  Office HUD: {hud_st} | {hud_stats} | status='{st_line}' | bubbles={bubbles}")
+                page.screenshot(path=str(SHOTS_DIR / shot_name))
+                page.close()
+        finally:
+            browser.close()
