@@ -95,7 +95,7 @@ def test_install_base_assets_and_llm_cannot_overwrite(tmp_path: Path, monkeypatc
     assert ok is True
     assert (proj / "vendor-pico.css").read_text(encoding="utf-8") == orig_pico
     assert (proj / "theme-base.css").read_text(encoding="utf-8") == orig_base
-    assert any("bao ve" in m for m in logs)
+    assert any("bảo vệ" in m or "bao ve" in m for m in logs)
 
 
 def test_all_theme_palettes_meet_wcag_contrast_4_5() -> None:

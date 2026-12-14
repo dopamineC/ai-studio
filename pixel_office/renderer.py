@@ -1581,17 +1581,24 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
           const candX = ag.px + (dx / dist) * movePx;
           const candY = ag.py + (dy / dist) * movePx;
           const hitOther = collidesOtherAgent(ag, candX, candY);
-          const allowPass = !hitOther || (ag.id < hitOther) || ag.stuckTime > 1.5;
+          const allowPass = !hitOther || (ag.busy && ag.stuckTime > 1.8);
           if (!collidesFurniture(candX, candY) && allowPass) {{
             ag.px = candX;
             ag.py = candY;
           }} else if (hitOther) {{
             ag.stuckTime += dt;
             if (ag.stuckTime > 0.35) {{
-              const dest = ag.path[ag.path.length - 1];
-              if (dest) {{
-                const newP = bfsPath(ag.gx, ag.gy, dest[0], dest[1], ag.id, true);
-                if (newP.length > 0) ag.path = newP;
+              if (!ag.busy && ag.stuckTime > 1.2) {{
+                ag.path = [];
+                ag.status = "idle";
+                ag.stuckTime = 0;
+                ag.nextIdleAt = state.ambientTime + 0.5;
+              }} else {{
+                const dest = ag.path[ag.path.length - 1];
+                if (dest) {{
+                  const newP = bfsPath(ag.gx, ag.gy, dest[0], dest[1], ag.id, true);
+                  if (newP.length > 0) ag.path = newP;
+                }}
               }}
             }}
           }} else {{
