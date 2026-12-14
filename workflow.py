@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import unicodedata
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +104,81 @@ class StudioResult:
     designer_theme: dict[str, Any] | None = None
     final_status: str = ""
     error: str | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
+
+
+EventCallback = Callable[[dict[str, Any]], None]
+
+
+class OfficeEventEmitter:
+    """Bo phat su kien thread-safe ghi output/<project>/events.json va day ve UI."""
+
+    def __init__(
+        self,
+        project_dir: Path,
+        run_id: str,
+        start_ts: float,
+        on_event: EventCallback | None = None,
+    ) -> None:
+        self.project_dir = project_dir
+        self.run_id = run_id
+        self.start_ts = start_ts
+        self.on_event = on_event
+        self._lock = threading.Lock()
+        self.events: list[dict[str, Any]] = []
+        self.ended = False
+
+    def emit(
+        self,
+        stage: str,
+        ev_type: str,
+        message: str,
+        *,
+        requests: int = 0,
+        tokens: int = 0,
+        fix_round: int = 0,
+        final_status: str | None = None,
+        theme: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Ghi 1 su kien hop le vao events.json va goi on_event; khong bao gio nem loi."""
+        clean_msg = mask_secrets(str(message or "")).strip()
+        clean_msg = re.sub(r"\s+", " ", clean_msg)
+        if len(clean_msg) > 80:
+            clean_msg = clean_msg[:77] + "..."
+        ev: dict[str, Any] = {
+            "t": round(max(0.0, time.perf_counter() - self.start_ts), 2),
+            "stage": stage.strip().lower(),
+            "type": ev_type.strip().lower(),
+            "message": clean_msg,
+            "requests": max(0, int(requests)),
+            "tokens": max(0, int(tokens)),
+            "run_id": self.run_id,
+            "fix_round": max(0, int(fix_round)),
+        }
+        if final_status is not None:
+            ev["final_status"] = mask_secrets(str(final_status))[:48]
+        if theme is not None:
+            ev["theme"] = str(theme).strip().lower()
+
+        with self._lock:
+            self.events.append(ev)
+            if ev["type"] == "run_end":
+                self.ended = True
+            snapshot = list(self.events)
+            try:
+                (self.project_dir / "events.json").write_text(
+                    json.dumps(snapshot, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+
+        if self.on_event is not None:
+            try:
+                self.on_event(dict(ev))
+            except Exception:
+                pass
+        return ev
 
 
 def _emit(on_log: LogCallback | None, agent: str, message: str) -> None:
@@ -786,6 +862,7 @@ def run_studio(
     on_log: LogCallback | None = None,
     stages: list[str] | None = None,
     reuse_existing: bool = False,
+    on_event: EventCallback | None = None,
 ) -> StudioResult:
     """Chay luong AI Software Studio (ho tro chon stage, vong sua loi Dev <-> Tester, gioi han request)."""
     selected_keys = [s.strip().lower() for s in (stages or DEFAULT_STAGES)]
@@ -840,8 +917,34 @@ def run_studio(
     fix_rounds = 0
     pm_retries = 0
     total_start = time.perf_counter()
+    emitter = OfficeEventEmitter(
+        project_dir=project_dir,
+        run_id=uuid.uuid4().hex[:8],
+        start_ts=total_start,
+        on_event=on_event,
+    )
+
+    def _cur_reqs() -> int:
+        return max(sum(model_requests.values()), int(budget_state.get("used", 0)))
+
+    def _cur_tokens() -> int:
+        total = sum(v.get("total_tokens", 0) for v in model_tokens.values())
+        tok_bucket = budget_state.get("_last_stage_tokens")
+        if isinstance(tok_bucket, dict):
+            total += sum(v.get("total_tokens", 0) for v in tok_bucket.values())
+        return int(total)
 
     def _build_error_result(final_status: str, err_msg: str) -> StudioResult:
+        if not emitter.ended:
+            emitter.emit(
+                "all",
+                "run_end",
+                f"Kết thúc ({final_status}).",
+                requests=_cur_reqs(),
+                tokens=_cur_tokens(),
+                fix_round=fix_rounds,
+                final_status=final_status,
+            )
         report_p = project_dir / "test_report.md"
         return StudioResult(
             success=False,
@@ -868,6 +971,7 @@ def run_studio(
             designer_theme=designer_theme,
             final_status=final_status,
             error=err_msg,
+            events=list(emitter.events),
         )
 
     def _record_stage(label: str, dt: float, counts: dict[str, int]) -> None:
@@ -882,6 +986,14 @@ def run_studio(
                 _merge_token_dict(model_tokens.setdefault(mdl, {}), tok_dict)
 
     try:
+        emitter.emit(
+            "all",
+            "run_start",
+            f"Bắt đầu dự án {safe_name}.",
+            requests=0,
+            tokens=0,
+            fix_round=0,
+        )
         # 0. Cai dat nen CSS Pico.css + theme-base.css bang code truoc Designer/Dev
         if "designer" in selected_keys or "dev" in selected_keys:
             installed = install_base_assets(project_dir)
@@ -893,6 +1005,14 @@ def run_studio(
                 continue
             label = {"pm": "PM", "designer": "Designer", "dev": "Dev"}[key]
             _emit(on_log, label, f"Bat dau giai doan {label} (mode={get_agent_mode(key)})...")
+            emitter.emit(
+                key,
+                "stage_start",
+                f"Đang chạy {label}...",
+                requests=_cur_reqs(),
+                tokens=_cur_tokens(),
+                fix_round=fix_rounds,
+            )
             t0 = time.perf_counter()
             if key == "pm":
                 ok, err_msg, stage_html, counts, pm_retries, spec_warnings = _run_with_timeout(
@@ -923,6 +1043,15 @@ def run_studio(
                         designer_theme = json.loads((project_dir / "designer_meta.json").read_text(encoding="utf-8"))
                     except Exception:
                         pass
+                emitter.emit(
+                    key,
+                    "stage_end",
+                    f"Hoàn thành {label} ({dt}s).",
+                    requests=_cur_reqs(),
+                    tokens=_cur_tokens(),
+                    fix_round=fix_rounds,
+                    theme=(designer_theme or {}).get("theme") if key == "designer" else None,
+                )
 
         # 2. Tester + Vong sua loi Dev (toi da MAX_FIX_ROUNDS, dung som hoac nghi ngo loi spec)
         if "tester" in selected_keys:
@@ -931,6 +1060,14 @@ def run_studio(
             for round_idx in range(MAX_FIX_ROUNDS + 1):
                 tester_label = "Tester" if round_idx == 0 else f"Tester (vong {round_idx})"
                 _emit(on_log, "Tester", f"Bat dau kiem tra ({tester_label})...")
+                emitter.emit(
+                    "tester",
+                    "stage_start",
+                    f"Đang kiểm tra ({tester_label})...",
+                    requests=_cur_reqs(),
+                    tokens=_cur_tokens(),
+                    fix_round=fix_rounds,
+                )
                 t0 = time.perf_counter()
                 passed, errors, t_html, t_counts, shot = _run_with_timeout(
                     lambda: run_tester(clean_request, project_dir, on_log, budget_state),
@@ -951,7 +1088,24 @@ def run_studio(
                 _emit(on_log, "Tester", f"Hoan thanh {tester_label}: {verdict} trong {dt}s.")
 
                 if passed:
+                    emitter.emit(
+                        "tester",
+                        "tester_pass",
+                        f"Tester đạt PASS ({dt}s).",
+                        requests=_cur_reqs(),
+                        tokens=_cur_tokens(),
+                        fix_round=fix_rounds,
+                    )
                     break
+
+                emitter.emit(
+                    "tester",
+                    "tester_fail",
+                    f"Tester phát hiện {len(errors)} lỗi, báo Dev sửa.",
+                    requests=_cur_reqs(),
+                    tokens=_cur_tokens(),
+                    fix_round=fix_rounds,
+                )
 
                 fail_sig = _normalize_fail_signature(errors)
                 if prev_fail_sig is not None and fail_sig == prev_fail_sig:
@@ -1024,6 +1178,14 @@ def run_studio(
                 # Goi Dev sua loi
                 fix_rounds += 1
                 _emit(on_log, "Dev", f"Bat dau Dev sua loi (vong {fix_rounds}/{MAX_FIX_ROUNDS})...")
+                emitter.emit(
+                    "dev",
+                    "fix_round",
+                    f"Dev sửa lỗi (vòng {fix_rounds}/{MAX_FIX_ROUNDS})...",
+                    requests=_cur_reqs(),
+                    tokens=_cur_tokens(),
+                    fix_round=fix_rounds,
+                )
                 t_fix = time.perf_counter()
                 _, fix_err, fix_html, fix_counts = _run_with_timeout(
                     lambda errs=errors: run_dev(clean_request, project_dir, on_log, budget_state, fix_errors=errs),
@@ -1034,6 +1196,14 @@ def run_studio(
                 if fix_html is not None:
                     html_check = fix_html
                 _emit(on_log, "Dev", f"Hoan thanh Dev sua loi (vong {fix_rounds}) trong {dt_fix}s.")
+                emitter.emit(
+                    "dev",
+                    "stage_end",
+                    f"Dev sửa xong vòng {fix_rounds} ({dt_fix}s).",
+                    requests=_cur_reqs(),
+                    tokens=_cur_tokens(),
+                    fix_round=fix_rounds,
+                )
 
     except RequestLimitError as exc:
         msg = mask_secrets(str(exc))
@@ -1047,6 +1217,17 @@ def run_studio(
         msg = f"Loi khong xac dinh: {mask_secrets(str(exc))}"
         _emit(on_log, "Studio", f"[LOI] {msg}")
         return _build_error_result("lỗi hệ thống", msg)
+    finally:
+        if not emitter.ended:
+            emitter.emit(
+                "all",
+                "run_end",
+                "Kết thúc lượt chạy.",
+                requests=_cur_reqs(),
+                tokens=_cur_tokens(),
+                fix_round=fix_rounds,
+                final_status="lỗi hệ thống",
+            )
 
     total_time = round(time.perf_counter() - total_start, 2)
     total_reqs = sum(model_requests.values())
@@ -1061,6 +1242,16 @@ def run_studio(
 
     final_status = "PASS" if ("tester" in selected_keys and tester_verdicts and tester_verdicts[-1] == "PASS") else "PASS"
 
+    emitter.emit(
+        "all",
+        "run_end",
+        f"Hoàn tất ({final_status}) trong {total_time}s.",
+        requests=total_reqs,
+        tokens=sum(v.get("total_tokens", 0) for v in model_tokens.values()),
+        fix_round=fix_rounds,
+        final_status=final_status,
+        theme=(designer_theme or {}).get("theme"),
+    )
     _emit(on_log, "Studio", f"Hoan tat ({final_status}) trong {total_time}s ({total_reqs} LLM requests). Files: {files}")
     return StudioResult(
         success=True,
@@ -1086,4 +1277,5 @@ def run_studio(
         screenshot_mobile_path=screenshot_mobile_path,
         designer_theme=designer_theme,
         final_status=final_status,
+        events=list(emitter.events),
     )

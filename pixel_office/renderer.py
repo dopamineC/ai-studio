@@ -11,7 +11,7 @@ from typing import Any
 from config import mask_secrets
 
 VALID_STAGES = {"pm", "designer", "dev", "tester", "all"}
-VALID_EVENT_TYPES = {"stage_start", "stage_end", "tester_fail", "tester_pass", "run_end"}
+VALID_EVENT_TYPES = {"run_start", "stage_start", "stage_end", "tester_fail", "fix_round", "tester_pass", "run_end"}
 THEME_COLORS = {
     "blue": "#2563eb",
     "green": "#15803d",
@@ -56,14 +56,23 @@ def validate_timeline(timeline: Any) -> list[dict[str, Any]]:
             raise ValueError(f"Sự kiện thứ {idx}: 'requests' phải là số nguyên >= 0.")
         if not isinstance(toks, int) or isinstance(toks, bool) or toks < 0:
             raise ValueError(f"Sự kiện thứ {idx}: 'tokens' phải là số nguyên >= 0.")
-        cleaned.append({
+        ev_out: dict[str, Any] = {
             "t": float(t_val),
             "stage": stage,
             "type": ev_type,
             "message": msg,
             "requests": reqs,
             "tokens": toks,
-        })
+        }
+        if item.get("run_id") is not None:
+            ev_out["run_id"] = str(item["run_id"])[:32]
+        if item.get("fix_round") is not None:
+            ev_out["fix_round"] = int(item["fix_round"])
+        if item.get("final_status") is not None:
+            ev_out["final_status"] = mask_secrets(str(item["final_status"]))[:48]
+        if item.get("theme") is not None:
+            ev_out["theme"] = str(item["theme"]).strip().lower()
+        cleaned.append(ev_out)
     cleaned.sort(key=lambda x: x["t"])
     return cleaned
 
@@ -108,14 +117,26 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         if missing_assets else ""
     )
 
+    live_port = opts.get("live_port")
+    if live_port is not None:
+        live_port = int(live_port)
+    live_mode = bool(opts.get("live_mode", bool(live_port)))
+    live_run_id = str(opts.get("live_run_id") or "")
+    resume = bool(opts.get("resume", False))
+
     payload_json = _safe_json({
         "events": events,
         "projectName": project_name,
         "themeName": theme_name,
         "themeColor": theme_hex,
+        "themeMap": THEME_COLORS,
         "autoplay": autoplay,
         "speed": init_speed,
         "missingAssets": missing_assets,
+        "livePort": live_port,
+        "liveMode": live_mode,
+        "liveRunId": live_run_id,
+        "resume": resume,
         "sprites": sprites,
     })
 
@@ -512,51 +533,89 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     ag.carry = carry || null;
   }}
 
-  function applyEvent(ev) {{
-    state.currentStage = ev.stage.toUpperCase();
+  function snapTo(ag, target, nextStatus, endDir, bubble, carry) {{
+    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    ag.gx = target[0];
+    ag.gy = target[1];
+    ag.px = target[0] * TILE;
+    ag.py = target[1] * TILE;
+    ag.path = [];
+    ag.status = nextStatus;
+    ag.pendingStatus = nextStatus;
+    ag.dir = endDir || "down";
+    ag.endDir = ag.dir;
+    ag.bubble = bubble || "";
+    ag.carry = carry || null;
+  }}
+
+  function applyEvent(ev, instant) {{
+    state.currentStage = ev.stage === "all" && ev.type === "run_start" ? "BẮT ĐẦU" : ev.stage.toUpperCase();
     state.requests = ev.requests;
     state.tokens = ev.tokens;
     hudStage.textContent = `STAGE: ${{state.currentStage}}`;
     hudStats.textContent = `REQ: ${{state.requests}} | TOK: ${{state.tokens}}`;
     statusLine.textContent = `[${{state.currentStage}}] ${{ev.message}}`;
+    if (ev.theme && DATA.themeMap && DATA.themeMap[ev.theme]) {{
+      const hex = DATA.themeMap[ev.theme];
+      const sw = document.querySelector(".swatch");
+      if (sw) sw.style.background = hex;
+      btnPlay.style.background = hex;
+      btnPlay.style.borderColor = hex;
+    }}
 
+    const go = instant ? snapTo : moveTo;
     const order = ["pm", "designer", "dev", "tester"];
-    if (ev.type === "stage_start") {{
-      const ag = state.agents[ev.stage];
+    if (ev.type === "run_start") {{
+      for (const id of order) {{
+        const ag = state.agents[id];
+        ag.busy = false;
+        ag.afterReturn = null;
+        if (instant) snapTo(ag, AGENTS[id].lounge, "idle", AGENTS[id].meetDir, "", null);
+      }}
+    }} else if (ev.type === "stage_start" || ev.type === "fix_round") {{
+      const stageKey = ev.type === "fix_round" ? "dev" : ev.stage;
+      const ag = state.agents[stageKey];
       if (ag) {{
         ag.busy = true;
         ag.afterReturn = null;
-        moveTo(ag, AGENTS[ev.stage].desk, "working", AGENTS[ev.stage].workDir, ev.message, null);
+        go(ag, AGENTS[stageKey].desk, "working", AGENTS[stageKey].workDir, ev.message, null);
       }}
     }} else if (ev.type === "stage_end") {{
       const ag = state.agents[ev.stage];
       if (ag && ev.stage === "pm") {{
-        // PM ngồi tại bàn làm việc và gửi spec.md qua máy tính
         ag.busy = false;
         ag.afterReturn = null;
         ag.nextIdleAt = state.simTime + 3.5;
-        moveTo(ag, AGENTS.pm.desk, "done", AGENTS.pm.workDir, "Đã gửi spec qua máy!", null);
+        go(ag, AGENTS.pm.desk, "done", AGENTS.pm.workDir, "Đã gửi spec qua máy!", null);
       }} else if (ag && ev.stage === "designer") {{
-        // Designer và Dev gặp nhau mặt đối mặt ở lối đi giữa 2 bàn để bàn giao
-        ag.busy = true;
-        ag.afterReturn = {{ target: AGENTS.designer.lounge, status: "done", dir: AGENTS.designer.meetDir, bubble: "Xong!", doneBusy: false }};
-        moveTo(ag, [4, 10], "waiting", "right", "Bàn giao design.css", "paper");
-        const dev = state.agents.dev;
-        if (dev && dev.status !== "working") {{
-          dev.busy = true;
-          dev.afterReturn = null;
-          moveTo(dev, [5, 10], "waiting", "left", "Nhận design.css", null);
+        if (instant) {{
+          ag.busy = false;
+          snapTo(ag, AGENTS.designer.lounge, "done", AGENTS.designer.meetDir, "Xong!", null);
+        }} else {{
+          ag.busy = true;
+          ag.afterReturn = {{ target: AGENTS.designer.lounge, status: "done", dir: AGENTS.designer.meetDir, bubble: "Xong!", doneBusy: false }};
+          moveTo(ag, [4, 10], "waiting", "right", "Bàn giao design.css", "paper");
+          const dev = state.agents.dev;
+          if (dev && dev.status !== "working") {{
+            dev.busy = true;
+            dev.afterReturn = null;
+            moveTo(dev, [5, 10], "waiting", "left", "Nhận design.css", null);
+          }}
         }}
       }} else if (ag && ev.stage === "dev") {{
-        // Dev và Tester gặp nhau mặt đối mặt ở lối đi giữa 2 bàn để bàn giao
-        ag.busy = true;
-        ag.afterReturn = {{ target: AGENTS.dev.lounge, status: "done", dir: AGENTS.dev.meetDir, bubble: "Xong!", doneBusy: false }};
-        moveTo(ag, [9, 10], "waiting", "right", "Bàn giao mã nguồn", "paper");
-        const tester = state.agents.tester;
-        if (tester && tester.status !== "working") {{
-          tester.busy = true;
-          tester.afterReturn = null;
-          moveTo(tester, [10, 10], "waiting", "left", "Nhận mã nguồn", null);
+        if (instant) {{
+          ag.busy = false;
+          snapTo(ag, AGENTS.dev.lounge, "done", AGENTS.dev.meetDir, "Xong!", null);
+        }} else {{
+          ag.busy = true;
+          ag.afterReturn = {{ target: AGENTS.dev.lounge, status: "done", dir: AGENTS.dev.meetDir, bubble: "Xong!", doneBusy: false }};
+          moveTo(ag, [9, 10], "waiting", "right", "Bàn giao mã nguồn", "paper");
+          const tester = state.agents.tester;
+          if (tester && tester.status !== "working") {{
+            tester.busy = true;
+            tester.afterReturn = null;
+            moveTo(tester, [10, 10], "waiting", "left", "Nhận mã nguồn", null);
+          }}
         }}
       }} else if (ag) {{
         ag.busy = false;
@@ -569,21 +628,71 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       const dev = state.agents.dev;
       tester.busy = true;
       dev.busy = true;
-      tester.afterReturn = {{ target: AGENTS.tester.desk, status: "waiting", dir: AGENTS.tester.workDir, bubble: "Chờ Dev sửa...", doneBusy: true }};
-      moveTo(tester, [8, 10], "error", "left", ev.message, "error");
-      moveTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
-    }} else if (ev.type === "tester_pass" || ev.type === "run_end") {{
+      if (instant) {{
+        snapTo(tester, AGENTS.tester.desk, "waiting", AGENTS.tester.workDir, "Chờ Dev sửa...", null);
+        snapTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
+      }} else {{
+        tester.afterReturn = {{ target: AGENTS.tester.desk, status: "waiting", dir: AGENTS.tester.workDir, bubble: "Chờ Dev sửa...", doneBusy: true }};
+        moveTo(tester, [8, 10], "error", "left", ev.message, "error");
+        moveTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
+      }}
+    }} else if (ev.type === "tester_pass") {{
       for (const id of order) {{
         const ag = state.agents[id];
         ag.busy = true;
         ag.afterReturn = null;
-        moveTo(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, ev.type === "run_end" ? "Hoàn tất!" : "PASS!", null);
+        go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "PASS!", null);
+      }}
+    }} else if (ev.type === "run_end") {{
+      const fs = String(ev.final_status || "PASS").toUpperCase();
+      const isOk = fs.indexOf("PASS") === 0;
+      for (const id of order) {{
+        const ag = state.agents[id];
+        ag.busy = true;
+        ag.afterReturn = null;
+        if (isOk) {{
+          go(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, "Hoàn tất!", null);
+        }} else {{
+          go(ag, AGENTS[id].lounge, "error", AGENTS[id].meetDir, ev.final_status || "Dừng vì lỗi!", "error");
+        }}
       }}
     }}
   }}
 
   const maxTime = DATA.events[DATA.events.length - 1].t + 3.0;
   resetSim();
+  let liveIdx = DATA.events.length;
+  if (DATA.liveMode) {{
+    // Chế độ live: áp dụng các sự kiện đã có (tua nhanh nếu resume) rồi chờ sự kiện mới từ server
+    if (DATA.resume && DATA.events.length > 1) {{
+      for (let i = 0; i < DATA.events.length - 1; i++) applyEvent(DATA.events[i], true);
+      applyEvent(DATA.events[DATA.events.length - 1], false);
+    }} else {{
+      for (let i = 0; i < DATA.events.length; i++) applyEvent(DATA.events[i], DATA.resume);
+    }}
+    state.evIndex = DATA.events.length;
+    if (DATA.livePort) {{
+      const pollTimer = setInterval(() => {{
+        const url = ["ht", "tp://127.0.0.1:", DATA.livePort, "/events?since=", liveIdx, "&run_id=", encodeURIComponent(DATA.liveRunId || "")].join("");
+        fetch(url).then(r => r.json()).then(res => {{
+          if (res && Array.isArray(res.events) && res.events.length > 0) {{
+            for (const ev of res.events) {{
+              DATA.events.push(ev);
+              applyEvent(ev, false);
+              liveIdx++;
+            }}
+            state.evIndex = DATA.events.length;
+          }}
+          if (res && res.done) clearInterval(pollTimer);
+        }}).catch(() => {{}});
+      }}, 350);
+    }}
+  }} else if (DATA.resume && DATA.events.length > 0) {{
+    for (let i = 0; i < DATA.events.length - 1; i++) applyEvent(DATA.events[i], true);
+    applyEvent(DATA.events[DATA.events.length - 1], false);
+    state.evIndex = DATA.events.length;
+    state.simTime = DATA.events[DATA.events.length - 1].t;
+  }}
 
   btnPlay.addEventListener("click", () => {{
     playing = !playing;
@@ -601,13 +710,18 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   function update(dt) {{
     if (playing) {{
       state.simTime += dt * speed;
-      while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
-        applyEvent(DATA.events[state.evIndex]);
-        state.evIndex++;
+      if (!DATA.liveMode) {{
+        while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
+          applyEvent(DATA.events[state.evIndex]);
+          state.evIndex++;
+        }}
+        if (state.simTime > maxTime) resetSim();
       }}
-      if (state.simTime > maxTime) resetSim();
     }}
-    hudTime.textContent = `${{Math.min(state.simTime, maxTime).toFixed(1)}}s / ${{maxTime.toFixed(1)}}s`;
+    const totalDisp = DATA.liveMode ? Math.max(state.simTime, 0.1) : maxTime;
+    hudTime.textContent = DATA.liveMode
+      ? `${{state.simTime.toFixed(1)}}s (LIVE)`
+      : `${{Math.min(state.simTime, maxTime).toFixed(1)}}s / ${{totalDisp.toFixed(1)}}s`;
 
     const movePx = 56 * dt * speed;
     for (const ag of Object.values(state.agents)) {{
