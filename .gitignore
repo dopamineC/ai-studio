@@ -25,3 +25,9 @@ test-results/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Pixel Office 2D screenshots & third-party sprite assets
+pixel_office/_shots/
+pixel_office/assets/*
+!pixel_office/assets/CREDITS.md
+!pixel_office/assets/README_ASSETS.md

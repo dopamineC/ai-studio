@@ -24,6 +24,7 @@ from config import (
     mask_secrets,
 )
 from tools.file_tool import resolve_safe_path, safe_list_files, safe_read_file
+from pixel_office import load_demo_timeline, render_office_html
 from workflow import StudioResult, run_studio
 
 st.set_page_config(
@@ -376,85 +377,101 @@ def main() -> None:
     st.title("AI Software Studio")
     st.caption("Biến yêu cầu tiếng Việt thành website chạy được thật (PM → Designer → Dev → Tester ↔ Sửa lỗi)")
 
-    with st.form("studio_form"):
-        request_text = st.text_area(
-            "Mô tả website bạn muốn tạo",
-            placeholder="Ví dụ: Làm trang giới thiệu LLM có một ảnh minh họa và một liên kết",
-            height=100,
-        )
-        project_name_input = st.text_input(
-            "Tên dự án (tùy chọn, để trống sẽ tự sinh)",
-            placeholder="vi-du-gioi-thieu-llm",
-        )
-        submitted = st.form_submit_button(
-            "Chạy văn phòng AI",
-            disabled=st.session_state.is_running,
-            type="primary",
-        )
+    tab_studio, tab_office = st.tabs(["Xây dựng sản phẩm", "Văn phòng"])
 
-    if submitted:
-        if not request_text.strip():
-            st.warning("Vui lòng nhập mô tả yêu cầu trước khi chạy.")
-        else:
-            _start_background_run(
-                request=request_text.strip(),
-                project_name=project_name_input.strip() or None,
-                stages=["pm", "designer", "dev", "tester"],
-                reuse_existing=False,
+    with tab_studio:
+        with st.form("studio_form"):
+            request_text = st.text_area(
+                "Mô tả website bạn muốn tạo",
+                placeholder="Ví dụ: Làm trang giới thiệu LLM có một ảnh minh họa và một liên kết",
+                height=100,
             )
+            project_name_input = st.text_input(
+                "Tên dự án (tùy chọn, để trống sẽ tự sinh)",
+                placeholder="vi-du-gioi-thieu-llm",
+            )
+            submitted = st.form_submit_button(
+                "Chạy văn phòng AI",
+                disabled=st.session_state.is_running,
+                type="primary",
+            )
+
+        if submitted:
+            if not request_text.strip():
+                st.warning("Vui lòng nhập mô tả yêu cầu trước khi chạy.")
+            else:
+                _start_background_run(
+                    request=request_text.strip(),
+                    project_name=project_name_input.strip() or None,
+                    stages=["pm", "designer", "dev", "tester"],
+                    reuse_existing=False,
+                )
+                st.rerun()
+
+        status_placeholder = st.empty()
+        log_placeholder = st.empty()
+
+        def _draw_live_status() -> None:
+            with status_placeholder.container():
+                cols = st.columns(4)
+                res: StudioResult | None = st.session_state.last_result
+                for idx, stage_name in enumerate(("PM", "Designer", "Dev", "Tester")):
+                    st_val = st.session_state.stage_statuses.get(stage_name, "Chờ")
+                    if res is not None and stage_name in res.stage_timings and st_val in ("Xong", "PASS", "FAIL"):
+                        st_val = f"{st_val} ({res.stage_timings[stage_name]}s)"
+                    cols[idx].metric(f"Stage {stage_name}", st_val)
+
+            with log_placeholder.container():
+                if st.session_state.logs:
+                    st.subheader("Nhật ký hoạt động (Realtime)")
+                    st.code("\n".join(st.session_state.logs), language="text")
+
+        if st.session_state.is_running and st.session_state.log_queue is not None:
+            q: queue.Queue = st.session_state.log_queue
+            finished = False
+            while not finished:
+                updated = False
+                while not q.empty():
+                    item = q.get_nowait()
+                    kind = item[0]
+                    if kind == "log":
+                        st.session_state.logs.append(item[1])
+                        updated = True
+                    elif kind == "stage":
+                        st.session_state.stage_statuses[item[1]] = item[2]
+                        updated = True
+                    elif kind == "done":
+                        result: StudioResult = item[1]
+                        st.session_state.last_result = result
+                        st.session_state.is_running = False
+                        if result.project_name:
+                            st.session_state.selected_project = result.project_name
+                        finished = True
+                        updated = True
+                if updated:
+                    _draw_live_status()
+                if not finished:
+                    time.sleep(0.15)
             st.rerun()
+        else:
+            _draw_live_status()
 
-    status_placeholder = st.empty()
-    log_placeholder = st.empty()
+        if not st.session_state.is_running and st.session_state.selected_project:
+            st.divider()
+            _render_project_viewer(st.session_state.selected_project, st.session_state.last_result)
 
-    def _draw_live_status() -> None:
-        with status_placeholder.container():
-            cols = st.columns(4)
-            res: StudioResult | None = st.session_state.last_result
-            for idx, stage_name in enumerate(("PM", "Designer", "Dev", "Tester")):
-                st_val = st.session_state.stage_statuses.get(stage_name, "Chờ")
-                if res is not None and stage_name in res.stage_timings and st_val in ("Xong", "PASS", "FAIL"):
-                    st_val = f"{st_val} ({res.stage_timings[stage_name]}s)"
-                cols[idx].metric(f"Stage {stage_name}", st_val)
-
-        with log_placeholder.container():
-            if st.session_state.logs:
-                st.subheader("Nhật ký hoạt động (Realtime)")
-                st.code("\n".join(st.session_state.logs), language="text")
-
-    if st.session_state.is_running and st.session_state.log_queue is not None:
-        q: queue.Queue = st.session_state.log_queue
-        finished = False
-        while not finished:
-            updated = False
-            while not q.empty():
-                item = q.get_nowait()
-                kind = item[0]
-                if kind == "log":
-                    st.session_state.logs.append(item[1])
-                    updated = True
-                elif kind == "stage":
-                    st.session_state.stage_statuses[item[1]] = item[2]
-                    updated = True
-                elif kind == "done":
-                    result: StudioResult = item[1]
-                    st.session_state.last_result = result
-                    st.session_state.is_running = False
-                    if result.project_name:
-                        st.session_state.selected_project = result.project_name
-                    finished = True
-                    updated = True
-            if updated:
-                _draw_live_status()
-            if not finished:
-                time.sleep(0.15)
-        st.rerun()
-    else:
-        _draw_live_status()
-
-    if not st.session_state.is_running and st.session_state.selected_project:
-        st.divider()
-        _render_project_viewer(st.session_state.selected_project, st.session_state.last_result)
+    with tab_office:
+        st.caption("Văn phòng Pixel 2D (Nấc 1: chạy kịch bản mẫu `replay_demo.json`).")
+        proj_label = st.session_state.selected_project or "demo-studio"
+        theme_choice = "blue"
+        last_res: StudioResult | None = st.session_state.last_result
+        if last_res and isinstance(last_res.designer_theme, dict):
+            theme_choice = str(last_res.designer_theme.get("theme") or "blue")
+        office_html = render_office_html(
+            load_demo_timeline(),
+            options={"project_name": proj_label, "theme": theme_choice, "autoplay": True, "speed": 1.0},
+        )
+        components.html(office_html, height=790, scrolling=False)
 
 
 if __name__ == "__main__":

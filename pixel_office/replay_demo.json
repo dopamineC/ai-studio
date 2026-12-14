@@ -1,0 +1,106 @@
+[
+  {
+    "t": 0,
+    "stage": "pm",
+    "type": "stage_start",
+    "message": "Đang phân tích yêu cầu và viết spec.md...",
+    "requests": 1,
+    "tokens": 1100
+  },
+  {
+    "t": 3,
+    "stage": "pm",
+    "type": "stage_end",
+    "message": "Hoàn thành spec.md, chuyển giao Designer.",
+    "requests": 1,
+    "tokens": 1450
+  },
+  {
+    "t": 5.5,
+    "stage": "designer",
+    "type": "stage_start",
+    "message": "Đang chọn bảng màu và sinh design.css...",
+    "requests": 2,
+    "tokens": 2300
+  },
+  {
+    "t": 8,
+    "stage": "designer",
+    "type": "stage_end",
+    "message": "Hoàn thành design.css, chuyển giao Dev.",
+    "requests": 2,
+    "tokens": 2714
+  },
+  {
+    "t": 10.5,
+    "stage": "dev",
+    "type": "stage_start",
+    "message": "Đang viết index.html, style.css, script.js...",
+    "requests": 3,
+    "tokens": 4800
+  },
+  {
+    "t": 13.5,
+    "stage": "dev",
+    "type": "stage_end",
+    "message": "Hoàn thành mã nguồn vòng 1, gửi Tester.",
+    "requests": 3,
+    "tokens": 6358
+  },
+  {
+    "t": 16,
+    "stage": "tester",
+    "type": "stage_start",
+    "message": "Đang chạy kiểm tra tự động và kịch bản...",
+    "requests": 3,
+    "tokens": 6358
+  },
+  {
+    "t": 18.5,
+    "stage": "tester",
+    "type": "tester_fail",
+    "message": "FAIL: Lỗi nút xóa, báo Dev sửa!",
+    "requests": 3,
+    "tokens": 6358
+  },
+  {
+    "t": 21.5,
+    "stage": "dev",
+    "type": "stage_start",
+    "message": "Đang sửa lỗi script.js theo báo cáo...",
+    "requests": 4,
+    "tokens": 8900
+  },
+  {
+    "t": 24.5,
+    "stage": "dev",
+    "type": "stage_end",
+    "message": "Đã sửa xong mã nguồn, gửi Tester lại.",
+    "requests": 4,
+    "tokens": 9620
+  },
+  {
+    "t": 27,
+    "stage": "tester",
+    "type": "stage_start",
+    "message": "Đang kiểm tra lại lần 2 (0 LLM)...",
+    "requests": 4,
+    "tokens": 9620
+  },
+  {
+    "t": 29.5,
+    "stage": "tester",
+    "type": "tester_pass",
+    "message": "PASS: Tất cả kiểm tra & kịch bản đạt!",
+    "requests": 4,
+    "tokens": 9620
+  },
+  {
+    "t": 31,
+    "stage": "all",
+    "type": "run_end",
+    "message": "Hoàn tất sản phẩm! Cả nhóm ăn mừng.",
+    "requests": 4,
+    "tokens": 9620
+  }
+]

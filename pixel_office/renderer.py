@@ -1,0 +1,1220 @@
+"""Trình dựng HTML văn phòng pixel 2D tự chứa (bố cục 2 phòng: Work Room + Lounge/Meeting)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from config import mask_secrets
+
+VALID_STAGES = {"pm", "designer", "dev", "tester", "all"}
+VALID_EVENT_TYPES = {"stage_start", "stage_end", "tester_fail", "tester_pass", "run_end"}
+THEME_COLORS = {
+    "blue": "#2563eb",
+    "green": "#15803d",
+    "purple": "#7c3aed",
+    "orange": "#c2410c",
+}
+BASE_DIR = Path(__file__).resolve().parent
+DEMO_JSON_PATH = BASE_DIR / "replay_demo.json"
+COMPILED_DIR = BASE_DIR / "assets" / "compiled"
+
+
+def load_demo_timeline() -> list[dict[str, Any]]:
+    """Đọc kịch bản mẫu từ pixel_office/replay_demo.json."""
+    raw = json.loads(DEMO_JSON_PATH.read_text(encoding="utf-8"))
+    return validate_timeline(raw)
+
+
+def validate_timeline(timeline: Any) -> list[dict[str, Any]]:
+    """Kiểm tra định dạng timeline sự kiện; báo lỗi rõ ràng nếu sai."""
+    if not isinstance(timeline, list) or len(timeline) == 0:
+        raise ValueError("Timeline không hợp lệ: phải là danh sách (list) có ít nhất 1 sự kiện.")
+
+    cleaned: list[dict[str, Any]] = []
+    for idx, item in enumerate(timeline, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Sự kiện thứ {idx} không phải object JSON.")
+        t_val = item.get("t")
+        if not isinstance(t_val, (int, float)) or isinstance(t_val, bool) or t_val < 0:
+            raise ValueError(f"Sự kiện thứ {idx}: trường 't' phải là số >= 0.")
+        stage = str(item.get("stage", "")).strip().lower()
+        if stage not in VALID_STAGES:
+            raise ValueError(f"Sự kiện thứ {idx}: 'stage' không hợp lệ ({stage}).")
+        ev_type = str(item.get("type", "")).strip().lower()
+        if ev_type not in VALID_EVENT_TYPES:
+            raise ValueError(f"Sự kiện thứ {idx}: 'type' không hợp lệ ({ev_type}).")
+        msg = mask_secrets(str(item.get("message", "")).strip())
+        if len(msg) > 80:
+            msg = msg[:77] + "..."
+        reqs = item.get("requests", 0)
+        toks = item.get("tokens", 0)
+        if not isinstance(reqs, int) or isinstance(reqs, bool) or reqs < 0:
+            raise ValueError(f"Sự kiện thứ {idx}: 'requests' phải là số nguyên >= 0.")
+        if not isinstance(toks, int) or isinstance(toks, bool) or toks < 0:
+            raise ValueError(f"Sự kiện thứ {idx}: 'tokens' phải là số nguyên >= 0.")
+        cleaned.append({
+            "t": float(t_val),
+            "stage": stage,
+            "type": ev_type,
+            "message": msg,
+            "requests": reqs,
+            "tokens": toks,
+        })
+    cleaned.sort(key=lambda x: x["t"])
+    return cleaned
+
+
+def _safe_json(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _load_compiled_sprites() -> dict[str, str]:
+    """Đọc các sprite PNG đã biên dịch thành data:image/png;base64 (không phụ thuộc mạng)."""
+    sprites: dict[str, str] = {}
+    if not COMPILED_DIR.exists():
+        return sprites
+    for png_path in sorted(COMPILED_DIR.glob("*.png")):
+        b64 = base64.b64encode(png_path.read_bytes()).decode("ascii")
+        sprites[png_path.stem] = f"data:image/png;base64,{b64}"
+    return sprites
+
+
+def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] | None = None) -> str:
+    """Sinh chuỗi HTML tự chứa cho văn phòng pixel 2D (24x14 ô, 2 phòng + cửa thông)."""
+    events = validate_timeline(timeline)
+    opts = options or {}
+    project_name = mask_secrets(str(opts.get("project_name") or "demo-studio"))[:28]
+    theme_name = str(opts.get("theme") or "blue").strip().lower()
+    if theme_name not in THEME_COLORS:
+        theme_name = "blue"
+    theme_hex = THEME_COLORS[theme_name]
+    autoplay = bool(opts.get("autoplay", True))
+    init_speed = float(opts.get("speed", 1.0))
+    if init_speed not in (0.5, 1.0, 2.0):
+        init_speed = 1.0
+
+    env_no_assets = os.environ.get("PIXEL_OFFICE_NO_ASSETS", "").strip().lower() in ("1", "true", "yes")
+    use_assets = bool(opts.get("use_assets", True)) and not env_no_assets
+    sprites = _load_compiled_sprites() if use_assets else {}
+    required_sprites = {"pm", "designer", "dev", "tester", "pl_desk", "mo_chair_office_up", "pi_round_table"}
+    missing_assets = not required_sprites.issubset(sprites.keys())
+    fallback_badge_html = (
+        '<span class="pill" id="hud-fallback" style="color:#fbbf24;border-color:#ca8a04">'
+        'đang dùng hình vẽ đơn giản (thiếu sprite)</span>'
+        if missing_assets else ""
+    )
+
+    payload_json = _safe_json({
+        "events": events,
+        "projectName": project_name,
+        "themeName": theme_name,
+        "themeColor": theme_hex,
+        "autoplay": autoplay,
+        "speed": init_speed,
+        "missingAssets": missing_assets,
+        "sprites": sprites,
+    })
+
+    return f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Văn phòng Pixel 2D — AI Software Studio</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    padding: 8px;
+    background: #0f141e;
+    color: #f1f5f9;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }}
+  .office-wrap {{
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }}
+  .controls {{
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #1b2232;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }}
+  .btn-group {{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }}
+  button, select {{
+    background: #2b354b;
+    color: #f8fafc;
+    border: 1px solid #475569;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 13px;
+    cursor: pointer;
+    min-height: 32px;
+  }}
+  button:hover {{ background: #3b4764; }}
+  button.primary {{ background: {theme_hex}; border-color: {theme_hex}; font-weight: 600; }}
+  .wall-hud {{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }}
+  .pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }}
+  .swatch {{
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: {theme_hex};
+    display: inline-block;
+  }}
+  .stage-box {{
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    background: #0b0f17;
+    border: 2px solid #2b354b;
+    border-radius: 10px;
+    padding: 8px;
+    overflow: hidden;
+  }}
+  .viewport {{
+    position: relative;
+    display: inline-block;
+    line-height: 0;
+  }}
+  canvas {{
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border-radius: 4px;
+  }}
+  .overlay {{
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }}
+  .agent-tag {{
+    position: absolute;
+    transform: translate(-50%, 0);
+    background: rgba(15, 23, 42, 0.9);
+    color: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.5);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+  }}
+  .bubble {{
+    position: absolute;
+    transform: translate(-50%, -100%);
+    background: #ffffff;
+    color: #0f172a;
+    border: 2px solid #1e293b;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    max-width: 195px;
+    white-space: normal;
+    text-align: center;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+  }}
+  .bubble.error {{ background: #fef2f2; color: #991b1b; border-color: #dc2626; }}
+  .bubble.done {{ background: #f0fdf4; color: #166534; border-color: #16a34a; }}
+  .bubble.waiting {{ background: #fefce8; color: #854d0e; border-color: #ca8a04; }}
+  .status-line {{
+    width: 100%;
+    background: #1b2232;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    color: #e2e8f0;
+  }}
+</style>
+</head>
+<body>
+<div class="office-wrap" id="office-wrap">
+  <div class="controls">
+    <div class="btn-group">
+      <button id="btn-play" class="primary" type="button">Dừng</button>
+      <button id="btn-replay" type="button">Phát lại</button>
+      <label for="sel-speed">Tốc độ:</label>
+      <select id="sel-speed">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="2">2x</option>
+      </select>
+    </div>
+    <div class="wall-hud">
+      <span class="pill"><span class="swatch"></span><span id="hud-proj">{project_name}</span></span>
+      <span class="pill" id="hud-stage">STAGE: CHỜ</span>
+      <span class="pill" id="hud-stats">REQ: 0 | TOK: 0</span>
+      <span class="pill" id="hud-time">0.0s / 0.0s</span>
+      {fallback_badge_html}
+    </div>
+  </div>
+
+  <div class="stage-box" id="stage-box">
+    <div class="viewport" id="viewport">
+      <canvas id="office-canvas" width="448" height="240"></canvas>
+      <div class="overlay" id="overlay"></div>
+    </div>
+  </div>
+
+  <div class="status-line" id="status-line">Đang khởi tạo văn phòng pixel...</div>
+</div>
+
+<script>
+(() => {{
+  const DATA = {payload_json};
+  const COLS = 28, ROWS = 15, TILE = 16;
+  const W = COLS * TILE, H = ROWS * TILE;
+  const canvas = document.getElementById("office-canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+
+  const stageBox = document.getElementById("stage-box");
+  const overlay = document.getElementById("overlay");
+  const btnPlay = document.getElementById("btn-play");
+  const btnReplay = document.getElementById("btn-replay");
+  const selSpeed = document.getElementById("sel-speed");
+  const hudTime = document.getElementById("hud-time");
+  const hudStage = document.getElementById("hud-stage");
+  const hudStats = document.getElementById("hud-stats");
+  const statusLine = document.getElementById("status-line");
+
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let playing = DATA.autoplay;
+  let speed = DATA.speed;
+  selSpeed.value = String(speed === 1 ? 1 : speed);
+  btnPlay.textContent = playing ? "Dừng" : "Phát";
+
+  const imgs = {{}};
+  for (const [key, src] of Object.entries(DATA.sprites || {{}})) {{
+    const im = new Image();
+    im.onload = () => drawScene(performance.now());
+    im.src = src;
+    imgs[key] = im;
+  }}
+
+  function resizeCanvas() {{
+    const avail = Math.max(320, stageBox.clientWidth - 20);
+    if (avail < W) {{
+      canvas.style.width = avail + "px";
+      canvas.style.height = Math.round(H * (avail / W)) + "px";
+    }} else {{
+      const s = Math.max(1, Math.min(2, Math.floor(avail / W)));
+      const targetW = Math.min(avail, W * 2.2);
+      const wPx = avail >= W * 2 ? W * s : Math.round(targetW);
+      canvas.style.width = wPx + "px";
+      canvas.style.height = Math.round(H * (wPx / W)) + "px";
+    }}
+  }}
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+
+  // Bản đồ vật cản (28x15): chia 2 phòng qua tường x=16, chừa cửa thông rộng y=6..9
+  const solid = Array.from({{ length: ROWS }}, () => Array(COLS).fill(0));
+  for (let x = 0; x < COLS; x++) {{ solid[0][x] = 1; solid[1][x] = 1; solid[2][x] = 1; solid[14][x] = 1; }}
+  for (let y = 0; y < ROWS; y++) {{
+    solid[y][0] = 1;
+    solid[y][27] = 1;
+    if (y < 6 || y > 9) solid[y][16] = 1;
+  }}
+
+  // Vật cản nội thất (28x15 vừa vặn: góc sofa tiếp khách + bàn PM to + 3 bàn giữa + tủ hồ sơ + phòng họp)
+  const solidBoxes = [
+    [1, 4, 3, 2],   // Góc sofa tiếp khách + bàn trà nhỏ (trên trái)
+    [11, 5, 3, 1],  // Bàn PM to phía trên phải (PM ngồi [12, 4] quay xuống)
+    [2, 9, 2, 1],   // Bàn Designer (giữa trái)
+    [6, 9, 2, 1],   // Bàn Dev (giữa)
+    [10, 9, 2, 1],  // Bàn Tester (giữa phải)
+    [1, 12, 1, 2],  // Tủ hồ sơ + máy in (góc dưới trái)
+    [14, 12, 1, 1], // Chậu cây góc dưới phải phòng làm việc
+    [20, 6, 3, 2],  // Bàn phòng họp tròn căn giữa phòng phải
+    [25, 3, 2, 2],  // Cây lọc nước góc trên phải
+    [25, 12, 1, 1], // Chậu cây góc dưới phải phòng họp
+  ];
+  for (const [bx, by, bw, bh] of solidBoxes) {{
+    for (let dy = 0; dy < bh; dy++) {{
+      for (let dx = 0; dx < bw; dx++) {{
+        if (by + dy < ROWS && bx + dx < COLS) solid[by + dy][bx + dx] = 1;
+      }}
+    }}
+  }}
+
+  function bfsPath(sx, sy, tx, ty) {{
+    if (sx === tx && sy === ty) return [];
+    // Tìm đường ngắn nhất với ít lần rẽ ngoặt nhất (tránh đi bậc thang làm nhân vật xoay hướng liên tục)
+    const key = (x, y) => x + "," + y;
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    const distMap = new Map();
+    const prev = new Map();
+    const q = [[sx, sy, 0, 0, 0]]; // [x, y, ldx, ldy, cost]
+    distMap.set(key(sx, sy), 0);
+    prev.set(key(sx, sy), null);
+    while (q.length > 0) {{
+      q.sort((a, b) => a[4] - b[4]);
+      const [cx, cy, ldx, ldy, cost] = q.shift();
+      if (cost > (distMap.get(key(cx, cy)) ?? Infinity)) continue;
+      if (cx === tx && cy === ty) {{
+        const path = [];
+        let cur = key(tx, ty);
+        while (cur && cur !== key(sx, sy)) {{
+          const [px, py] = cur.split(",").map(Number);
+          path.unshift([px, py]);
+          cur = prev.get(cur);
+        }}
+        return path;
+      }}
+      for (const [dx, dy] of dirs) {{
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 1 || nx >= COLS - 1 || ny < 3 || ny >= ROWS - 1) continue;
+        if (solid[ny][nx] && !(nx === tx && ny === ty)) continue;
+        const turnPenalty = (ldx !== 0 || ldy !== 0) && (dx !== ldx || dy !== ldy) ? 1 : 0;
+        const nCost = cost + 100 + turnPenalty;
+        const nk = key(nx, ny);
+        if (nCost < (distMap.get(nk) ?? Infinity)) {{
+          distMap.set(nk, nCost);
+          prev.set(nk, key(cx, cy));
+          q.push([nx, ny, dx, dy, nCost]);
+        }}
+      }}
+    }}
+    return [[tx, ty]];
+  }}
+
+  // 4 nhân vật: PM ngồi bàn lớn phía trên quay xuống; Designer, Dev, Tester ngồi 3 bàn thẳng hàng ở giữa
+  const AGENTS = {{
+    pm:       {{ id: "pm",       label: "PM",       desk: [12, 4],  workDir: "down", lounge: [21, 5], meetDir: "down",  handoff: [4, 10] }},
+    designer: {{ id: "designer", label: "Designer", desk: [3, 10],  workDir: "up",   lounge: [23, 6], meetDir: "left",  handoff: [5, 10] }},
+    dev:      {{ id: "dev",      label: "Dev",      desk: [7, 10],  workDir: "up",   lounge: [21, 9], meetDir: "up",    handoff: [9, 10] }},
+    tester:   {{ id: "tester",   label: "Tester",   desk: [11, 10], workDir: "up",   lounge: [19, 6], meetDir: "right", handoff: [8, 10] }},
+  }};
+
+  const state = {{
+    simTime: 0,
+    evIndex: 0,
+    currentStage: "CHỜ",
+    requests: 0,
+    tokens: 0,
+    agents: {{}},
+  }};
+
+  const domRefs = {{}};
+  for (const id of Object.keys(AGENTS)) {{
+    const tag = document.createElement("div");
+    tag.className = "agent-tag";
+    tag.textContent = AGENTS[id].label;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.style.display = "none";
+    overlay.appendChild(tag);
+    overlay.appendChild(bubble);
+    domRefs[id] = {{ tag, bubble }};
+  }}
+
+  function resetSim() {{
+    for (const ag of Object.values(state.agents)) {{
+      if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    }}
+    state.simTime = 0;
+    state.evIndex = 0;
+    state.currentStage = "CHỜ";
+    state.requests = 0;
+    state.tokens = 0;
+    hudStage.textContent = "STAGE: CHỜ";
+    hudStats.textContent = "REQ: 0 | TOK: 0";
+    for (const [id, cfg] of Object.entries(AGENTS)) {{
+      state.agents[id] = {{
+        id,
+        label: cfg.label,
+        gx: cfg.lounge[0],
+        gy: cfg.lounge[1],
+        px: cfg.lounge[0] * TILE,
+        py: cfg.lounge[1] * TILE,
+        dir: cfg.meetDir,
+        path: [],
+        status: "idle",
+        pendingStatus: "idle",
+        endDir: cfg.meetDir,
+        bubble: "",
+        carry: null,
+        afterReturn: null,
+        returnTimer: null,
+        busy: false,
+        nextIdleAt: 6.5 + (Object.keys(AGENTS).indexOf(id) * 1.5),
+      }};
+    }}
+    statusLine.textContent = "Sẵn sàng phát kịch bản văn phòng pixel.";
+  }}
+
+  function moveTo(ag, target, nextStatus, endDir, bubble, carry) {{
+    if (ag.returnTimer) {{ clearTimeout(ag.returnTimer); ag.returnTimer = null; }}
+    const sx = Math.max(1, Math.min(COLS - 2, Math.round(ag.px / TILE)));
+    const sy = Math.max(3, Math.min(ROWS - 2, Math.round(ag.py / TILE)));
+    ag.gx = sx;
+    ag.gy = sy;
+    ag.path = bfsPath(sx, sy, target[0], target[1]);
+    if (ag.path.length > 0 && ag.path[0][0] === sx && ag.path[0][1] === sy) ag.path.shift();
+    ag.status = ag.path.length > 0 ? "walking" : nextStatus;
+    ag.pendingStatus = nextStatus;
+    ag.endDir = endDir || "down";
+    if (ag.status === "walking" && ag.path.length > 0) {{
+      // Đặt ngay hướng đi của bước đầu tiên để không bị nháy hướng cũ 1 frame khi bắt đầu đi
+      const dx0 = ag.path[0][0] * TILE - ag.px;
+      const dy0 = ag.path[0][1] * TILE - ag.py;
+      if (Math.abs(dx0) >= Math.abs(dy0)) {{
+        ag.dir = dx0 >= 0 ? "right" : "left";
+      }} else {{
+        ag.dir = dy0 >= 0 ? "down" : "up";
+      }}
+    }} else {{
+      ag.dir = ag.endDir;
+    }}
+    ag.bubble = bubble || "";
+    ag.carry = carry || null;
+  }}
+
+  function applyEvent(ev) {{
+    state.currentStage = ev.stage.toUpperCase();
+    state.requests = ev.requests;
+    state.tokens = ev.tokens;
+    hudStage.textContent = `STAGE: ${{state.currentStage}}`;
+    hudStats.textContent = `REQ: ${{state.requests}} | TOK: ${{state.tokens}}`;
+    statusLine.textContent = `[${{state.currentStage}}] ${{ev.message}}`;
+
+    const order = ["pm", "designer", "dev", "tester"];
+    if (ev.type === "stage_start") {{
+      const ag = state.agents[ev.stage];
+      if (ag) {{
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveTo(ag, AGENTS[ev.stage].desk, "working", AGENTS[ev.stage].workDir, ev.message, null);
+      }}
+    }} else if (ev.type === "stage_end") {{
+      const ag = state.agents[ev.stage];
+      if (ag && ev.stage === "pm") {{
+        // PM ngồi tại bàn làm việc và gửi spec.md qua máy tính
+        ag.busy = false;
+        ag.afterReturn = null;
+        ag.nextIdleAt = state.simTime + 3.5;
+        moveTo(ag, AGENTS.pm.desk, "done", AGENTS.pm.workDir, "Đã gửi spec qua máy!", null);
+      }} else if (ag && ev.stage === "designer") {{
+        // Designer và Dev gặp nhau mặt đối mặt ở lối đi giữa 2 bàn để bàn giao
+        ag.busy = true;
+        ag.afterReturn = {{ target: AGENTS.designer.lounge, status: "done", dir: AGENTS.designer.meetDir, bubble: "Xong!", doneBusy: false }};
+        moveTo(ag, [4, 10], "waiting", "right", "Bàn giao design.css", "paper");
+        const dev = state.agents.dev;
+        if (dev && dev.status !== "working") {{
+          dev.busy = true;
+          dev.afterReturn = null;
+          moveTo(dev, [5, 10], "waiting", "left", "Nhận design.css", null);
+        }}
+      }} else if (ag && ev.stage === "dev") {{
+        // Dev và Tester gặp nhau mặt đối mặt ở lối đi giữa 2 bàn để bàn giao
+        ag.busy = true;
+        ag.afterReturn = {{ target: AGENTS.dev.lounge, status: "done", dir: AGENTS.dev.meetDir, bubble: "Xong!", doneBusy: false }};
+        moveTo(ag, [9, 10], "waiting", "right", "Bàn giao mã nguồn", "paper");
+        const tester = state.agents.tester;
+        if (tester && tester.status !== "working") {{
+          tester.busy = true;
+          tester.afterReturn = null;
+          moveTo(tester, [10, 10], "waiting", "left", "Nhận mã nguồn", null);
+        }}
+      }} else if (ag) {{
+        ag.busy = false;
+        ag.status = "done";
+        ag.bubble = "Xong!";
+        ag.nextIdleAt = state.simTime + 3.0;
+      }}
+    }} else if (ev.type === "tester_fail") {{
+      const tester = state.agents.tester;
+      const dev = state.agents.dev;
+      tester.busy = true;
+      dev.busy = true;
+      tester.afterReturn = {{ target: AGENTS.tester.desk, status: "waiting", dir: AGENTS.tester.workDir, bubble: "Chờ Dev sửa...", doneBusy: true }};
+      moveTo(tester, [8, 10], "error", "left", ev.message, "error");
+      moveTo(dev, AGENTS.dev.desk, "waiting", AGENTS.dev.workDir, "Nhận lỗi...", null);
+    }} else if (ev.type === "tester_pass" || ev.type === "run_end") {{
+      for (const id of order) {{
+        const ag = state.agents[id];
+        ag.busy = true;
+        ag.afterReturn = null;
+        moveTo(ag, AGENTS[id].lounge, "done", AGENTS[id].meetDir, ev.type === "run_end" ? "Hoàn tất!" : "PASS!", null);
+      }}
+    }}
+  }}
+
+  const maxTime = DATA.events[DATA.events.length - 1].t + 3.0;
+  resetSim();
+
+  btnPlay.addEventListener("click", () => {{
+    playing = !playing;
+    btnPlay.textContent = playing ? "Dừng" : "Phát";
+  }});
+  btnReplay.addEventListener("click", () => {{
+    resetSim();
+    playing = true;
+    btnPlay.textContent = "Dừng";
+  }});
+  selSpeed.addEventListener("change", () => {{
+    speed = parseFloat(selSpeed.value) || 1.0;
+  }});
+
+  function update(dt) {{
+    if (playing) {{
+      state.simTime += dt * speed;
+      while (state.evIndex < DATA.events.length && state.simTime >= DATA.events[state.evIndex].t) {{
+        applyEvent(DATA.events[state.evIndex]);
+        state.evIndex++;
+      }}
+      if (state.simTime > maxTime) resetSim();
+    }}
+    hudTime.textContent = `${{Math.min(state.simTime, maxTime).toFixed(1)}}s / ${{maxTime.toFixed(1)}}s`;
+
+    const movePx = 56 * dt * speed;
+    for (const ag of Object.values(state.agents)) {{
+      if (ag.path.length > 0) {{
+        const [nx, ny] = ag.path[0];
+        const tx = nx * TILE, ty = ny * TILE;
+        const dx = tx - ag.px, dy = ty - ag.py;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1.5) {{
+          if (Math.abs(dx) >= Math.abs(dy)) {{
+            ag.dir = dx > 0 ? "right" : "left";
+          }} else {{
+            ag.dir = dy > 0 ? "down" : "up";
+          }}
+        }}
+        if (dist <= movePx) {{
+          ag.px = tx; ag.py = ty;
+          ag.gx = nx; ag.gy = ny;
+          ag.path.shift();
+          if (ag.path.length === 0) {{
+            ag.status = ag.pendingStatus;
+            ag.dir = ag.endDir;
+            if (ag.afterReturn) {{
+              const ret = ag.afterReturn;
+              ag.afterReturn = null;
+              ag.returnTimer = setTimeout(() => {{
+                ag.returnTimer = null;
+                if (state.agents[ag.id]) {{
+                  ag.busy = !!ret.doneBusy;
+                  ag.nextIdleAt = state.simTime + 3.5;
+                  moveTo(ag, ret.target, ret.status, ret.dir, ret.bubble, null);
+                }}
+              }}, Math.round(700 / speed));
+            }}
+          }}
+        }} else {{
+          ag.px += (dx / dist) * movePx;
+          ag.py += (dy / dist) * movePx;
+        }}
+      }} else if (playing && !ag.busy && state.evIndex < DATA.events.length && state.simTime >= (ag.nextIdleAt || 999)) {{
+        // Khi rảnh việc: tự do đi dạo quanh văn phòng, ngồi vào bàn, uống nước hoặc nói chuyện với đồng nghiệp
+        const spots = [
+          {{ target: AGENTS[ag.id].desk,   dir: AGENTS[ag.id].workDir, bubble: "" }},
+          {{ target: AGENTS[ag.id].lounge, dir: AGENTS[ag.id].meetDir, bubble: "" }},
+          {{ target: [2, 6],  dir: "up",    bubble: "Nghỉ chút..." }},
+          {{ target: [24, 4], dir: "right", bubble: "Uống nước..." }},
+          {{ target: [6, 6],  dir: "down",  bubble: "Trao đổi chút nhé!" }},
+          {{ target: [9, 6],  dir: "left",  bubble: "Tiến độ ổn đấy!" }},
+        ];
+        const pickIdx = Math.floor((state.simTime * 3 + ag.gx + ag.gy) % spots.length);
+        const pick = spots[pickIdx];
+        ag.nextIdleAt = state.simTime + 4.0 + (pickIdx % 3);
+        if (pick.target[0] !== ag.gx || pick.target[1] !== ag.gy) {{
+          moveTo(ag, pick.target, "idle", pick.dir, pick.bubble, null);
+        }} else if (pick.bubble) {{
+          ag.bubble = pick.bubble;
+        }}
+      }}
+    }}
+  }}
+
+  function drawImg(key, dx, dy, dw, dh) {{
+    const im = imgs[key];
+    if (im && im.complete && im.naturalWidth > 0) {{
+      ctx.drawImage(im, dx, dy, dw || im.naturalWidth, dh || im.naturalHeight);
+      return true;
+    }}
+    const w = dw || 16, h = dh || 16;
+    // Chế độ không tài sản: tự vẽ bằng fillRect gọn đẹp, không phụ thuộc file PNG
+    if (key === "floor_wood") {{
+      ctx.fillStyle = "#7c4722"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#6a3b1a"; ctx.fillRect(dx, dy + 15, w, 1); ctx.fillRect(dx + 15, dy, 1, h);
+      return true;
+    }}
+    if (key === "mo_bookshelf") {{
+      ctx.fillStyle = "#451a03"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#92400e"; ctx.fillRect(dx + 1, dy + 1, w - 2, h - 2);
+      ctx.fillStyle = "#1e293b"; ctx.fillRect(dx + 2, dy + 4, w - 4, 8); ctx.fillRect(dx + 2, dy + 16, w - 4, 8);
+      const cols = ["#ef4444", "#3b82f6", "#22c55e", "#eab308"];
+      for (let i = 0; i < w - 6; i += 4) {{
+        ctx.fillStyle = cols[(i / 4) % 4];
+        ctx.fillRect(dx + 3 + i, dy + 5, 3, 7);
+        ctx.fillRect(dx + 3 + i, dy + 17, 3, 7);
+      }}
+      return true;
+    }}
+    if (key === "mo_clock") {{
+      ctx.fillStyle = "#1e293b"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#f8fafc"; ctx.fillRect(dx + 1, dy + 1, w - 2, h - 2);
+      ctx.fillStyle = "#0f172a"; ctx.fillRect(dx + 5, dy + 3, 1, 4); ctx.fillRect(dx + 5, dy + 6, 4, 1);
+      return true;
+    }}
+    if (key === "pl_door") {{
+      ctx.fillStyle = "#29180c"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#854d0e"; ctx.fillRect(dx + 2, dy + 2, w - 4, h - 2);
+      ctx.fillStyle = "#eab308"; ctx.fillRect(dx + w - 7, dy + Math.floor(h / 2), 3, 3);
+      return true;
+    }}
+    if (key === "pl_note" || key === "pl_chart" || key === "mo_whiteboard" || key === "pi_painting_mountain") {{
+      ctx.fillStyle = "#334155"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = key === "pi_painting_mountain" ? "#38bdf8" : "#f8fafc";
+      ctx.fillRect(dx + 2, dy + 2, w - 4, h - 4);
+      if (key === "pi_painting_mountain") {{
+        ctx.fillStyle = "#16a34a"; ctx.fillRect(dx + 2, dy + Math.floor(h * 0.55), w - 4, Math.floor(h * 0.35));
+      }} else if (key === "pl_chart" || key === "mo_whiteboard") {{
+        ctx.fillStyle = "#22c55e"; ctx.fillRect(dx + 4, dy + 6, 4, h - 10);
+        ctx.fillStyle = "#3b82f6"; ctx.fillRect(dx + 10, dy + 8, 4, h - 12);
+        ctx.fillStyle = "#ef4444"; ctx.fillRect(dx + 16, dy + 5, 4, h - 9);
+      }}
+      return true;
+    }}
+    if (key === "pl_extinguisher") {{
+      ctx.fillStyle = "#dc2626"; ctx.fillRect(dx + 2, dy + 3, w - 4, h - 4);
+      ctx.fillStyle = "#1e293b"; ctx.fillRect(dx + 3, dy, w - 6, 3);
+      return true;
+    }}
+    if (key === "mo_plant_big" || key === "mo_plant_small") {{
+      ctx.fillStyle = "#15803d"; ctx.fillRect(dx + 2, dy + 1, w - 4, Math.floor(h * 0.6));
+      ctx.fillStyle = "#22c55e"; ctx.fillRect(dx + 4, dy + 3, w - 8, Math.floor(h * 0.4));
+      ctx.fillStyle = "#92400e"; ctx.fillRect(dx + 4, dy + Math.floor(h * 0.6), w - 8, Math.floor(h * 0.35));
+      return true;
+    }}
+    if (key === "mo_sofa") {{
+      ctx.fillStyle = "#0f766e"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#14b8a6"; ctx.fillRect(dx + 3, dy + 5, w - 6, h - 8);
+      return true;
+    }}
+    if (key === "mo_coffee_table" || key === "pi_round_table" || key === "pl_desk") {{
+      ctx.fillStyle = "#451a03"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = key === "pl_desk" ? "#e5c89b" : "#b45309";
+      ctx.fillRect(dx + 1, dy + 1, w - 2, h - 6);
+      ctx.fillStyle = "#78350f"; ctx.fillRect(dx + 2, dy + h - 5, 4, 4); ctx.fillRect(dx + w - 6, dy + h - 5, 4, 4);
+      return true;
+    }}
+    if (key === "pl_monitor" || key === "mo_laptop_open") {{
+      ctx.fillStyle = "#0f172a"; ctx.fillRect(dx, dy, w, h - 3);
+      ctx.fillStyle = "#3b82f6"; ctx.fillRect(dx + 2, dy + 2, w - 4, h - 7);
+      ctx.fillStyle = "#64748b"; ctx.fillRect(dx + Math.floor(w / 2) - 3, dy + h - 3, 6, 3);
+      return true;
+    }}
+    if (key === "pl_keyboard" || key === "pl_mouse" || key === "pl_mug" || key === "mo_mug" || key === "pl_papers" || key === "pl_pen_holder") {{
+      ctx.fillStyle = key.includes("mug") ? "#f8fafc" : (key === "pl_pen_holder" ? "#2563eb" : "#cbd5e1");
+      ctx.fillRect(dx, dy, w, h);
+      return true;
+    }}
+    if (key.startsWith("mo_chair_office")) {{
+      ctx.fillStyle = "#1e293b"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#475569"; ctx.fillRect(dx + 2, dy + 2, w - 4, h - 5);
+      return true;
+    }}
+    if (key === "pi_rug_beige") {{
+      ctx.fillStyle = "#ca8a04"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = "#fef3c7"; ctx.fillRect(dx + 4, dy + 4, w - 8, h - 8);
+      return true;
+    }}
+    if (key === "mo_filing_cabinet" || key === "mo_printer" || key === "mo_trash_bin" || key === "mo_water_dispenser") {{
+      ctx.fillStyle = "#475569"; ctx.fillRect(dx, dy, w, h);
+      ctx.fillStyle = key === "mo_water_dispenser" ? "#38bdf8" : "#cbd5e1";
+      ctx.fillRect(dx + 2, dy + 2, w - 4, key === "mo_water_dispenser" ? Math.floor(h * 0.4) : h - 4);
+      return true;
+    }}
+    return false;
+  }}
+
+  function drawMug(x, y) {{
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(x, y + 1, 6, 6);
+    ctx.fillRect(x + 6, y + 2, 2, 4);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(x + 1, y + 2, 4, 4);
+    ctx.fillRect(x + 6, y + 3, 1, 2);
+    ctx.fillStyle = "#78350f";
+    ctx.fillRect(x + 2, y + 2, 2, 1);
+  }}
+
+  function drawStool(x, y) {{
+    // Ghế đẩu tròn xanh có viền tối và chân ghế
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(x + 2, y + 7, 2, 3);
+    ctx.fillRect(x + 8, y + 7, 2, 3);
+    ctx.fillRect(x, y + 1, 12, 7);
+    ctx.fillStyle = "#15803d";
+    ctx.fillRect(x + 1, y + 2, 10, 5);
+    ctx.fillStyle = "#22c55e";
+    ctx.fillRect(x + 2, y + 2, 8, 3);
+    ctx.fillStyle = "#86efac";
+    ctx.fillRect(x + 3, y + 2, 4, 1);
+  }}
+
+  function drawWoodTable(x, y, w, h, hasLegs) {{
+    // Mặt bàn gỗ sáng có viền tối và chân bàn (không dùng sprite tủ ngăn kéo)
+    ctx.fillStyle = "#2a1810";
+    ctx.fillRect(x, y, w, h);
+    if (hasLegs) {{
+      ctx.fillRect(x + 2, y + h, 5, 4);
+      ctx.fillRect(x + w - 7, y + h, 5, 4);
+      ctx.fillStyle = "#7c4722";
+      ctx.fillRect(x + 3, y + h, 3, 3);
+      ctx.fillRect(x + w - 6, y + h, 3, 3);
+    }}
+    ctx.fillStyle = "#8a5a36";
+    ctx.fillRect(x + 1, y + h - 4, w - 2, 3);
+    ctx.fillStyle = "#c48a4f";
+    ctx.fillRect(x + 1, y + 1, w - 2, h - 5);
+    ctx.fillStyle = "#dfb07a";
+    ctx.fillRect(x + 2, y + 2, w - 4, 2);
+  }}
+
+  function drawMonitor(x, y, active, dir) {{
+    if (dir === "up") {{
+      // Màn hình CRT nhìn thẳng (phong cách MetroCity/retro) + bàn phím + chuột
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(x + 1, y, 14, 1);
+      ctx.fillRect(x, y + 1, 16, 11);
+      ctx.fillRect(x + 4, y + 12, 8, 2);
+      // Vỏ CRT xám sáng có khối nổi
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(x + 1, y + 1, 14, 2);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(x + 1, y + 3, 14, 8);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(x + 2, y + 10, 12, 1);
+      ctx.fillRect(x + 5, y + 12, 6, 1);
+      // Viền màn hình & mặt kính CRT
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(x + 2, y + 2, 12, 8);
+      ctx.fillStyle = active ? "#1e3a2f" : "#2d1e2b";
+      ctx.fillRect(x + 3, y + 3, 10, 6);
+      if (active) {{
+        ctx.fillStyle = "#4ade80";
+        ctx.fillRect(x + 4, y + 4, 6, 1);
+        ctx.fillRect(x + 4, y + 6, 8, 1);
+        ctx.fillStyle = "#bbf7d0";
+        ctx.fillRect(x + 4, y + 7, 4, 1);
+      }} else {{
+        ctx.fillStyle = "#f1f5f9";
+        ctx.fillRect(x + 11, y + 4, 1, 1);
+      }}
+      // Bàn phím & chuột ngay phía trước trên mặt bàn
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(x + 1, y + 15, 10, 4);
+      ctx.fillRect(x + 13, y + 15, 3, 4);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(x + 2, y + 16, 8, 2);
+      ctx.fillRect(x + 14, y + 16, 1, 2);
+      return;
+    }}
+
+    // Màn hình LCD mỏng 3/4 nhìn nghiêng (đồng bộ tông Modern Office với bàn PM/Designer)
+    const faceLeft = dir === "right";
+    const scrMain = active ? "#2563eb" : "#1e293b";
+    const scrGlow = active ? "#60a5fa" : "#334155";
+    const scrCode = active ? "#e0f2fe" : "#475569";
+    if (faceLeft) {{
+      // Màn hình quay sang trái (về phía Dev), mặt nghiêng thấy rõ viền & màn xanh
+      // Đế màn hình
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x + 4, y + 12, 6, 3);
+      ctx.fillStyle = "#5a5d72";
+      ctx.fillRect(x + 5, y + 13, 4, 1);
+      // Thân màn hình mỏng (nghiêng 3/4)
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x + 3, y, 7, 13);
+      ctx.fillStyle = "#3f4152";
+      ctx.fillRect(x + 4, y + 1, 5, 11);
+      ctx.fillStyle = "#5a5d72";
+      ctx.fillRect(x + 7, y + 1, 2, 11);
+      // Mặt màn hình LCD hướng trái
+      ctx.fillStyle = scrMain;
+      ctx.fillRect(x + 4, y + 2, 3, 9);
+      ctx.fillStyle = scrGlow;
+      ctx.fillRect(x + 4, y + 3, 2, 5);
+      ctx.fillStyle = scrCode;
+      ctx.fillRect(x + 4, y + 4, 2, 1);
+      ctx.fillRect(x + 4, y + 6, 1, 1);
+      // Bàn phím & chuột bên trái màn hình
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x - 3, y + 3, 4, 8);
+      ctx.fillRect(x - 3, y + 12, 3, 3);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(x - 2, y + 4, 2, 6);
+      ctx.fillRect(x - 2, y + 13, 1, 1);
+    }} else {{
+      // Màn hình quay sang phải (về phía Tester)
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x + 2, y + 12, 6, 3);
+      ctx.fillStyle = "#5a5d72";
+      ctx.fillRect(x + 3, y + 13, 4, 1);
+      // Thân màn hình mỏng (nghiêng 3/4)
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x + 2, y, 7, 13);
+      ctx.fillStyle = "#3f4152";
+      ctx.fillRect(x + 3, y + 1, 5, 11);
+      ctx.fillStyle = "#5a5d72";
+      ctx.fillRect(x + 3, y + 1, 2, 11);
+      // Mặt màn hình LCD hướng phải
+      ctx.fillStyle = scrMain;
+      ctx.fillRect(x + 5, y + 2, 3, 9);
+      ctx.fillStyle = scrGlow;
+      ctx.fillRect(x + 6, y + 3, 2, 5);
+      ctx.fillStyle = scrCode;
+      ctx.fillRect(x + 6, y + 4, 2, 1);
+      ctx.fillRect(x + 7, y + 6, 1, 1);
+      // Bàn phím & chuột bên phải màn hình
+      ctx.fillStyle = "#191820";
+      ctx.fillRect(x + 11, y + 3, 4, 8);
+      ctx.fillRect(x + 12, y + 12, 3, 3);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(x + 12, y + 4, 2, 6);
+      ctx.fillRect(x + 13, y + 13, 1, 1);
+    }}
+  }}
+
+  function drawScene(nowMs) {{
+    ctx.imageSmoothingEnabled = false;
+    // Khung viền tối ngoài cùng
+    ctx.fillStyle = "#0b0f17";
+    ctx.fillRect(0, 0, W, H);
+
+    // === 1. SÀN PHÒNG TRÁI (x=1..15, y=3..13) & PHÒNG PHẢI (x=17..26, y=3..13) ===
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(TILE, 3 * TILE, 15 * TILE, 11 * TILE);
+    ctx.clip();
+    for (let y = 3 * TILE; y < (ROWS - 1) * TILE; y += 32) {{
+      for (let x = TILE; x < 16 * TILE; x += 32) {{
+        if (!drawImg("floor_wood", x, y, 32, 32)) {{
+          ctx.fillStyle = "#7c4722";
+          ctx.fillRect(x, y, 32, 32);
+        }}
+      }}
+    }}
+    ctx.restore();
+
+    // Phòng phải: nền xanh xám đồng nhất cho phòng họp
+    ctx.fillStyle = "#3f6587";
+    ctx.fillRect(16 * TILE, 3 * TILE, 11 * TILE, 11 * TILE);
+
+    // === 2. TƯỜNG TRÊN & TƯỜNG NGĂN GIỮA 2 PHÒNG (x=16) ===
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillRect(TILE, 12, 15 * TILE, 18);
+    ctx.fillStyle = "#7c8ea6";
+    ctx.fillRect(TILE, 30, 15 * TILE, 16);
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(TILE, 46, 15 * TILE, 2);
+    // Phòng phải
+    ctx.fillStyle = "#2b3952";
+    ctx.fillRect(17 * TILE, 12, 10 * TILE, 34);
+    ctx.fillStyle = "#182030";
+    ctx.fillRect(17 * TILE, 46, 10 * TILE, 2);
+
+    // Tường ngăn giữa 2 phòng (x=16, chừa cửa thông rộng y=6..9 để đi thẳng không phải vòng lên)
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(16 * TILE, 12, TILE, 5 * TILE + 4);
+    ctx.fillRect(16 * TILE, 10 * TILE, TILE, 4 * TILE);
+    ctx.fillStyle = "#2b3952";
+    ctx.fillRect(16 * TILE + 2, 5 * TILE, TILE - 4, 16);
+    ctx.fillRect(16 * TILE + 2, 10 * TILE, TILE - 4, 16);
+
+    // === 3. TRANG TRÍ TƯỜNG ===
+    // Phòng trái: kệ sách trái -> đồng hồ -> cửa giữa -> giấy ghi chú -> kệ sách phải -> tranh -> bình chữa cháy
+    drawImg("mo_bookshelf", 2 * TILE, 6, 28, 42);
+    drawImg("mo_clock", 4 * TILE + 6, 18, 12, 13);
+    drawImg("pl_door", 6 * TILE + 4, 5, 28, 43);
+    drawImg("pl_note", 8 * TILE + 8, 18, 11, 14);
+    drawImg("mo_bookshelf", 10 * TILE, 6, 28, 42);
+    drawImg("pi_painting_mountain", 13 * TILE, 15, 26, 19);
+    drawImg("pl_extinguisher", 16 * TILE + 2, 3 * TILE + 4, 11, 17);
+
+    // Phòng phải: tranh núi + bảng trắng họp + biểu đồ + cây góc trên trái
+    drawImg("mo_plant_big", 17 * TILE, 28, 22, 22);
+    drawImg("pi_painting_mountain", 18 * TILE + 8, 16, 22, 17);
+    drawImg("mo_whiteboard", 20 * TILE + 6, 13, 34, 28);
+    drawImg("pl_chart", 23 * TILE, 17, 22, 16);
+
+    // === 4. NỘI THẤT PHÒNG LÀM VIỆC (TRÁI, 15x11 Ô VỪA VẶN) ===
+    const pmWork = state.agents.pm.status === "working";
+    const desWork = state.agents.designer.status === "working";
+    const devWork = state.agents.dev.status === "working";
+    const tstWork = state.agents.tester.status === "working";
+
+    // 4a. Góc sofa tiếp khách + bàn trà + cây nhỏ ở trên trái
+    drawImg("mo_sofa", TILE + 2, 3 * TILE + 8, 44, 23);
+    drawImg("mo_coffee_table", TILE + 8, 5 * TILE + 2, 30, 13);
+    drawImg("mo_mug", TILE + 18, 5 * TILE + 2, 9, 8);
+    drawImg("mo_plant_small", 4 * TILE + 2, 3 * TILE + 12, 14, 14);
+
+    // 4b. Bàn PM to & nổi bật (gỗ nâu đậm, quay xuống, có đèn bàn + cốc + mặt sau màn hình + thùng rác)
+    drawImg("mo_chair_office_down", 12 * TILE + 1, 3 * TILE + 12, 14, 21);
+    ctx.fillStyle = "#2a1810"; ctx.fillRect(11 * TILE - 2, 4 * TILE + 12, 52, 24);
+    ctx.fillStyle = "#7c3f1d"; ctx.fillRect(11 * TILE - 1, 5 * TILE + 7, 50, 4);
+    ctx.fillStyle = "#9a5328"; ctx.fillRect(11 * TILE - 1, 4 * TILE + 13, 50, 18);
+    ctx.fillStyle = "#b86b3a"; ctx.fillRect(11 * TILE,     4 * TILE + 14, 48, 2);
+    ctx.fillStyle = "#2a1810";
+    ctx.fillRect(11 * TILE,      5 * TILE + 12, 5, 5);
+    ctx.fillRect(11 * TILE + 36, 5 * TILE + 11, 13, 6);
+    ctx.fillStyle = "#7c3f1d";
+    ctx.fillRect(11 * TILE + 1,  5 * TILE + 12, 3, 4);
+    ctx.fillRect(11 * TILE + 37, 5 * TILE + 12, 11, 4);
+    ctx.fillStyle = "#191820"; ctx.fillRect(12 * TILE + 10, 4 * TILE + 4, 20, 15);
+    ctx.fillRect(12 * TILE + 16, 4 * TILE + 19, 8, 3);
+    ctx.fillStyle = pmWork ? "#334155" : "#27273a"; ctx.fillRect(12 * TILE + 11, 4 * TILE + 5, 18, 12);
+    ctx.fillStyle = pmWork ? "#4ade80" : "#475569"; ctx.fillRect(12 * TILE + 19, 4 * TILE + 15, 2, 1);
+    ctx.fillStyle = "#191820"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 6, 8);
+    ctx.fillStyle = "#dc2626"; ctx.fillRect(11 * TILE + 3, 4 * TILE + 12, 5, 4);
+    drawImg("pl_mug", 11 * TILE + 12, 4 * TILE + 14, 8, 9);
+    drawImg("pl_papers", 11 * TILE + 2, 4 * TILE + 22, 11, 9);
+    drawImg("mo_trash_bin", 10 * TILE + 2, 5 * TILE + 6, 11, 12);
+
+    // 4c. 3 bàn làm việc thẳng hàng ở giữa cho Designer, Dev, Tester
+    const staffDesks = [
+      {{ id: "designer", dx: 2 * TILE,  dy: 8 * TILE + 10, cx: 3 * TILE + 1,  cy: 10 * TILE + 1, work: desWork, c1: "#f472b6", c2: "#fde047", prop: "pl_pen_holder" }},
+      {{ id: "dev",      dx: 6 * TILE,  dy: 8 * TILE + 10, cx: 7 * TILE + 1,  cy: 10 * TILE + 1, work: devWork, c1: "#38bdf8", c2: "#4ade80", prop: "pl_mug" }},
+      {{ id: "tester",   dx: 10 * TILE, dy: 8 * TILE + 10, cx: 11 * TILE + 1, cy: 10 * TILE + 1, work: tstWork, c1: "#a78bfa", c2: "#fde047", prop: "pl_papers" }},
+    ];
+    for (const d of staffDesks) {{
+      drawImg("pl_desk", d.dx, d.dy + 4, 34, 28);
+      drawImg("pl_monitor", d.dx + 7, d.dy - 5, 19, 21);
+      if (d.work) {{
+        const pulse = reduceMotion ? 0 : Math.floor(nowMs / 250) % 2;
+        ctx.fillStyle = "#0f172a"; ctx.fillRect(d.dx + 9, d.dy - 2, 15, 9);
+        ctx.fillStyle = d.c1; ctx.fillRect(d.dx + 10, d.dy, 7 + pulse * 3, 1);
+        ctx.fillStyle = d.c2; ctx.fillRect(d.dx + 10, d.dy + 3, 10 - pulse * 2, 1);
+      }}
+      drawImg("pl_keyboard", d.dx + 8, d.dy + 13, 14, 7);
+      drawImg("pl_mouse", d.dx + 24, d.dy + 15, 5, 5);
+      drawImg(d.prop, d.dx + 2, d.dy + 6, 8, 9);
+      ctx.fillStyle = "#1e293b"; ctx.fillRect(d.dx + 34, d.dy + 14, 7, 15);
+      ctx.fillStyle = "#94a3b8"; ctx.fillRect(d.dx + 35, d.dy + 15, 5, 13);
+      ctx.fillStyle = "#334155"; ctx.fillRect(d.dx + 36, d.dy + 17, 3, 2);
+      ctx.fillStyle = d.work ? "#4ade80" : "#64748b"; ctx.fillRect(d.dx + 36, d.dy + 22, 2, 2);
+      drawImg("mo_chair_office_up", d.cx, d.cy, 14, 17);
+    }}
+
+    // 4d. Góc dưới trái (tủ hồ sơ + máy in + thùng rác) & góc dưới phải (chậu cây)
+    drawImg("mo_filing_cabinet", TILE + 2, 11 * TILE + 12, 16, 28);
+    drawImg("mo_printer", TILE + 2, 11 * TILE + 2, 16, 15);
+    drawImg("mo_trash_bin", 2 * TILE + 4, 12 * TILE + 12, 11, 12);
+    drawImg("mo_plant_big", 14 * TILE, 11 * TILE + 8, 24, 24);
+
+    // Mảng tọa độ ghế quay lên ở phòng làm việc để vẽ lưng ghế che nửa dưới nhân vật khi ngồi
+    const workDesks = [
+      {{ id: "designer", cx: 3 * TILE + 1,  cy: 10 * TILE + 1 }},
+      {{ id: "dev",      cx: 7 * TILE + 1,  cy: 10 * TILE + 1 }},
+      {{ id: "tester",   cx: 11 * TILE + 1, cy: 10 * TILE + 1 }},
+    ];
+
+    // === 5. NỘI THẤT PHÒNG HỌP (PHẢI) - GỌN GÀNG, CĂN GIỮA ===
+    drawImg("pi_rug_beige", 18 * TILE + 6, 4 * TILE + 12, 102, 76);
+    // 4 ghế xoay văn phòng đồng bộ quanh bàn họp tròn
+    drawImg("mo_chair_office_down",  21 * TILE + 1, 4 * TILE + 14, 14, 21);
+    drawImg("mo_chair_office_up",    21 * TILE + 1, 8 * TILE + 12, 14, 17);
+    drawImg("mo_chair_office_right", 19 * TILE + 2, 6 * TILE + 6,  14, 17);
+    drawImg("mo_chair_office_left",  23 * TILE + 4, 6 * TILE + 6,  14, 17);
+    // Bàn họp tròn Pixel_Interiors + laptop + tách cà phê
+    drawImg("pi_round_table", 20 * TILE + 6, 5 * TILE + 14, 46, 40);
+    drawImg("mo_laptop_open", 20 * TILE + 12, 6 * TILE + 3, 16, 14);
+    drawImg("mo_mug", 22 * TILE, 6 * TILE + 8, 10, 9);
+
+    // Góc phòng họp: cây lọc nước (trên phải) + cây xanh & thùng rác (dưới phải)
+    drawImg("mo_water_dispenser", 25 * TILE + 4, 2 * TILE + 12, 14, 30);
+    drawImg("mo_plant_big",       25 * TILE + 6, 11 * TILE + 8, 24, 24);
+    drawImg("mo_trash_bin",       24 * TILE + 6, 12 * TILE + 10, 11, 12);
+
+    // === 6. VẼ 4 NHÂN VẬT METROCITY (32x32) + LƯNG GHẾ CHE PHẦN DƯỚI KHI NGỒI ===
+    const walkFrame = Math.floor(nowMs / 100) % 6;
+    const typeFrame = Math.floor(nowMs / 220) % 2;
+    const idleFrame = reduceMotion ? 0 : Math.floor(nowMs / 900) % 2;
+    const sorted = Object.values(state.agents).sort((a, b) => a.py - b.py);
+    const chairUpImg = imgs["mo_chair_office_up"];
+    for (const ag of sorted) {{
+      drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs);
+      const atOwnDesk = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].desk[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].desk[1] * TILE) < 3;
+      const atMeetUp = ag.id === "dev" && ag.path.length === 0 && Math.abs(ag.px - AGENTS.dev.lounge[0] * TILE) < 3 && Math.abs(ag.py - AGENTS.dev.lounge[1] * TILE) < 3;
+      if ((atOwnDesk || atMeetUp) && ag.dir === "up") {{
+        const dChair = workDesks.find(w => w.id === ag.id);
+        if (atMeetUp || dChair) {{
+          const cx = atMeetUp ? 21 * TILE + 1 : dChair.cx;
+          const cy = atMeetUp ? 8 * TILE + 12 : dChair.cy;
+          if (chairUpImg && chairUpImg.complete && chairUpImg.naturalWidth > 0) {{
+            ctx.drawImage(chairUpImg, 0, 0, 14, 13, cx, cy, 14, 13);
+          }} else {{
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(cx + 1, cy + 1, 12, 10);
+          }}
+        }}
+      }}
+    }}
+    updateOverlayPositions();
+  }}
+
+  function drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs) {{
+    const sheet = imgs[ag.id];
+    const atDesk = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].desk[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].desk[1] * TILE) < 3;
+    const atLounge = ag.path.length === 0 && Math.abs(ag.px - AGENTS[ag.id].lounge[0] * TILE) < 3 && Math.abs(ag.py - AGENTS[ag.id].lounge[1] * TILE) < 3;
+    const isSeated = atDesk || atLounge;
+
+    let x = Math.round(ag.px) - 8;
+    let y = Math.round(ag.py) - 16 + (isSeated ? 2 : 0);
+    if (ag.status === "error" && !reduceMotion) {{
+      x += Math.round(Math.sin(nowMs / 45) * 1.5);
+    }} else if (ag.status === "working" && !reduceMotion && typeFrame === 1) {{
+      y += 1;
+    }} else if (isSeated && ag.status !== "working" && !reduceMotion && idleFrame === 1) {{
+      y += 1;
+    }}
+
+    const dirBase = {{ down: 0, right: 6, up: 12, left: 18 }}[ag.dir] || 0;
+    const frameCol = ag.status === "walking"
+      ? dirBase + walkFrame
+      : (ag.status === "working" ? dirBase + (typeFrame ? 1 : 0) : dirBase);
+
+    if (sheet && sheet.complete && sheet.naturalWidth >= 768) {{
+      // Khi ngồi ghế, cắt bớt 3px phần bàn chân để trông như đang ngồi thật
+      const srcH = isSeated ? 29 : 32;
+      ctx.drawImage(sheet, frameCol * 32, 0, 32, srcH, x, y, 32, srcH);
+    }} else {{
+      // Nhân vật pixel tự vẽ bằng fillRect khi thiếu sprite (có màu áo, đầu, mắt theo hướng, bước chân)
+      const shirtColors = {{ pm: "#2563eb", designer: "#a855f7", dev: "#e2e8f0", tester: "#ea580c" }};
+      const hairColors  = {{ pm: "#0f172a", designer: "#ea580c", dev: "#1e293b", tester: "#dc2626" }};
+      const sx = x + 9, sy = y + 6;
+      const step = ag.status === "walking" ? (walkFrame % 2) : 0;
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      ctx.fillRect(sx + 1, sy + 21, 12, 3);
+      // Chân
+      ctx.fillStyle = "#1e3a8a";
+      ctx.fillRect(sx + 3, sy + 16, 3, isSeated ? 3 : 5 + (step ? 1 : 0));
+      ctx.fillRect(sx + 8, sy + 16, 3, isSeated ? 3 : 5 + (step ? 0 : 1));
+      // Áo
+      ctx.fillStyle = shirtColors[ag.id] || "#2563eb";
+      ctx.fillRect(sx + 2, sy + 9, 10, 8);
+      // Đầu & tóc
+      ctx.fillStyle = "#fed7aa";
+      ctx.fillRect(sx + 2, sy + 1, 10, 8);
+      ctx.fillStyle = hairColors[ag.id] || "#0f172a";
+      ctx.fillRect(sx + 2, sy, 10, ag.dir === "up" ? 8 : 3);
+      if (ag.dir !== "up") {{
+        ctx.fillStyle = "#0f172a";
+        const ex = ag.dir === "left" ? 3 : (ag.dir === "right" ? 8 : 4);
+        ctx.fillRect(sx + ex, sy + 5, 2, 2);
+        if (ag.dir === "down") ctx.fillRect(sx + 8, sy + 5, 2, 2);
+      }}
+    }}
+
+    if (ag.carry === "paper") {{
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(x + 21, y + 15, 6, 7);
+      ctx.fillStyle = "#475569"; ctx.fillRect(x + 22, y + 17, 4, 1); ctx.fillRect(x + 22, y + 19, 3, 1);
+    }} else if (ag.carry === "error") {{
+      ctx.fillStyle = "#dc2626"; ctx.fillRect(x + 21, y + 14, 6, 8);
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(x + 23, y + 15, 2, 4); ctx.fillRect(x + 23, y + 20, 2, 1);
+    }}
+  }}
+
+  function updateOverlayPositions() {{
+    const rectW = canvas.clientWidth || W;
+    const rectH = canvas.clientHeight || H;
+    const sx = rectW / W;
+    const sy = rectH / H;
+
+    for (const ag of Object.values(state.agents)) {{
+      const ref = domRefs[ag.id];
+      const cx = (ag.px + 8) * sx;
+      const topY = (ag.py - 15) * sy;
+      const footY = (ag.py + 15) * sy;
+
+      ref.tag.style.left = Math.round(cx) + "px";
+      ref.tag.style.top = Math.min(rectH - 18, Math.round(footY)) + "px";
+
+      let bText = "";
+      let bCls = "bubble";
+      if (ag.status === "error") {{
+        bText = "! " + (ag.bubble || "Lỗi!");
+        bCls = "bubble error";
+      }} else if (ag.status === "done") {{
+        bText = "✓ " + (ag.bubble || "Xong!");
+        bCls = "bubble done";
+      }} else if (ag.status === "waiting") {{
+        bText = "... " + (ag.bubble || "Đang chờ");
+        bCls = "bubble waiting";
+      }} else if ((ag.status === "working" || ag.status === "idle" || ag.status === "walking") && ag.bubble) {{
+        bText = ag.bubble;
+      }}
+
+      if (bText) {{
+        ref.bubble.className = bCls;
+        ref.bubble.textContent = bText;
+        ref.bubble.style.display = "block";
+        ref.bubble.style.left = Math.max(98, Math.min(rectW - 98, Math.round(cx))) + "px";
+        ref.bubble.style.top = Math.max(36, Math.round(topY)) + "px";
+      }} else {{
+        ref.bubble.style.display = "none";
+      }}
+    }}
+  }}
+
+  let lastTs = performance.now();
+  drawScene(lastTs);
+  function loop(now) {{
+    const dt = Math.min(0.1, (now - lastTs) / 1000);
+    lastTs = now;
+    update(dt);
+    drawScene(now);
+    requestAnimationFrame(loop);
+  }}
+  requestAnimationFrame(loop);
+}})();
+</script>
+</body>
+</html>
+"""
