@@ -137,6 +137,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
     ambient_scale = float(opts.get("ambient_scale", 1.0))
     if ambient_scale <= 0:
         ambient_scale = 1.0
+    debug_mode = bool(opts.get("debug", False))
     chatter_bank = load_chatter_bank()
 
     payload_json = _safe_json({
@@ -156,6 +157,7 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         "mode": mode,
         "seed": seed,
         "ambientScale": ambient_scale,
+        "debug": debug_mode,
         "chatter": chatter_bank,
         "sprites": sprites,
     })
@@ -372,6 +374,13 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   let speed = DATA.speed;
   let chatterEnabled = true;
   let roamEnabled = true;
+  let debugEnabled = Boolean(DATA.debug || (typeof location !== "undefined" && new URLSearchParams(location.search).get("debug") === "1"));
+  window.addEventListener("keydown", (e) => {{
+    if (e.key === "d" || e.key === "D") {{
+      debugEnabled = !debugEnabled;
+      drawScene(performance.now());
+    }}
+  }});
   let currentMode = DATA.mode || (DATA.liveMode ? "live" : "demo");
   const ambientScale = Math.max(0.05, Number(DATA.ambientScale || 1.0));
   selSpeed.value = String(speed === 1 ? 1 : speed);
@@ -1549,7 +1558,60 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
         }}
       }}
     }}
+    if (debugEnabled) drawDebugOverlay();
     updateOverlayPositions();
+  }}
+
+  function drawDebugOverlay() {{
+    // (d) Lưới ô & ô bị chặn
+    ctx.save();
+    for (let y = 0; y < ROWS; y++) {{
+      for (let x = 0; x < COLS; x++) {{
+        if (solid[y][x]) {{
+          ctx.fillStyle = "rgba(239, 68, 68, 0.25)";
+          ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+        }}
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(x * TILE, y * TILE, TILE, TILE);
+      }}
+    }}
+    // (a) Vùng chiếm chỗ từng vật thể
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 1;
+    for (const [bx, by, bw, bh] of solidBoxes) {{
+      ctx.strokeRect(bx * TILE + 0.5, by * TILE + 0.5, bw * TILE - 1, bh * TILE - 1);
+    }}
+    // (c) Điểm neo ngồi & hướng ngồi
+    const dirVec = {{ down: [0, 6], up: [0, -6], left: [-6, 0], right: [6, 0] }};
+    for (const [id, cfg] of Object.entries(AGENTS)) {{
+      for (const [pt, d] of [[cfg.desk, cfg.workDir], [cfg.lounge, cfg.meetDir]]) {{
+        const sx = pt[0] * TILE + 8, sy = pt[1] * TILE + 8;
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(sx - 2, sy - 2, 4, 4);
+        const [vx, vy] = dirVec[d] || [0, 6];
+        ctx.strokeStyle = "#facc15";
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + vx, sy + vy);
+        ctx.stroke();
+      }}
+    }}
+    // (b) Hộp chân nhân vật & (e) đường đi hiện tại
+    for (const ag of Object.values(state.agents)) {{
+      if (ag.path && ag.path.length > 0) {{
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(ag.px + 8, ag.py + 12);
+        for (const [px, py] of ag.path) ctx.lineTo(px * TILE + 8, py * TILE + 12);
+        ctx.stroke();
+      }}
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(ag.px) + 3, Math.round(ag.py) + 10, 10, 6);
+    }}
+    ctx.restore();
   }}
 
   function drawAgent(ag, walkFrame, typeFrame, idleFrame, nowMs) {{
