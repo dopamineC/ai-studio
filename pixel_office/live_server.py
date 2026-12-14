@@ -98,6 +98,12 @@ class LiveEventServer:
                 self.wfile.write(body)
 
             def _method_not_allowed(self) -> None:
+                try:
+                    clen = int(self.headers.get("Content-Length") or "0")
+                    if 0 < clen <= 4096:
+                        self.rfile.read(clen)
+                except Exception:
+                    pass
                 body = json.dumps({"error": "method_not_allowed"}, ensure_ascii=False).encode("utf-8")
                 self.send_response(405)
                 self.send_header("Allow", "GET, OPTIONS")
