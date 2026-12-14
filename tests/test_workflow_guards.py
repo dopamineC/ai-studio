@@ -928,12 +928,12 @@ def test_spec_suspect_path_and_no_progress_on_chi_tieu_like_error(tmp_path: Path
     proj1 = tmp_path / "spec-suspect-pass"
     proj1.mkdir()
     (proj1 / "spec.md").write_text(spec_bad, encoding="utf-8")
-    res1 = run_studio("", project_name="spec-suspect-pass", stages=["tester"], reuse_existing=True)
+    res1 = run_studio("", project_name="spec-suspect-pass", stages=["dev", "tester"], reuse_existing=True)
     assert res1.success is True
     assert res1.final_status == "PASS"
     assert res1.fix_rounds == 1
     assert res1.pm_retries == 1
-    assert calls.count("DevFix") == 1  # Khong goi Dev lan 2!
+    assert calls.count("DevFix") == 2  # 1 lan Dev ban dau + 1 lan Dev sua loi (khong goi Dev sua lan 2!)
     assert calls.count("PM") == 1
 
     # 2. Truong hop PM sua xong van FAIL -> dung voi final_status = 'nghi ngờ lỗi đặc tả'
@@ -954,9 +954,9 @@ def test_spec_suspect_path_and_no_progress_on_chi_tieu_like_error(tmp_path: Path
     proj2 = tmp_path / "spec-suspect-fail"
     proj2.mkdir()
     (proj2 / "spec.md").write_text(spec_bad, encoding="utf-8")
-    res2 = run_studio("", project_name="spec-suspect-fail", stages=["tester"], reuse_existing=True)
+    res2 = run_studio("", project_name="spec-suspect-fail", stages=["dev", "tester"], reuse_existing=True)
     assert res2.success is False
     assert res2.final_status == "nghi ngờ lỗi đặc tả"
     assert res2.fix_rounds == 1
-    assert calls2.count("DevFix") == 1
+    assert calls2.count("DevFix") == 2
     assert calls2.count("PM") == 1
