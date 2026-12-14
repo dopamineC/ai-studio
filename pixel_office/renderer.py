@@ -1657,6 +1657,8 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
   }}
 
   let lastTs = performance.now();
+  let lastDrawTs = lastTs;
+  let lastRenderSig = "";
   let accum = 0;
   const FIXED_DT = 1 / 30;
   drawScene(lastTs);
@@ -1675,7 +1677,16 @@ def render_office_html(timeline: list[dict[str, Any]], options: dict[str, Any] |
       accum -= FIXED_DT;
       stepped = true;
     }}
-    if (stepped) drawScene(now);
+    if (stepped) {{
+      const ags = Object.values(state.agents);
+      const anyWalking = ags.some(a => a.path && a.path.length > 0);
+      const sig = ags.map(a => `${{a.gx}},${{a.gy}},${{a.dir}},${{a.status}},${{a.bubble}}`).join("|");
+      if (anyWalking || sig !== lastRenderSig || (now - lastDrawTs) >= 240) {{
+        lastRenderSig = sig;
+        lastDrawTs = now;
+        drawScene(now);
+      }}
+    }}
   }}, 33);
 }})();
 </script>
